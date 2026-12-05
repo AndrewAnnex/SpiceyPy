@@ -50,6 +50,7 @@ badhashkernel.txt
 docs/_build
 # sphinx-gallery output, and files the examples fetch or write when run natively
 docs/gallery/
+docs/examples/cassini_position/
 docs/examples/m20_three_forks_demo/
 docs/examples/santa_monica_eclipse/
 docs/examples/scratchpad/
