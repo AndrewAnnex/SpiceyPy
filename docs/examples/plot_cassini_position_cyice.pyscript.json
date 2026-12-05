@@ -1,0 +1,17 @@
+{
+    "packages": [
+        "numpy",
+        "matplotlib",
+        "spiceypy"
+    ],
+    "files": {
+        "https://raw.githubusercontent.com/AndrewAnnex/spiceypylessonkernels/refs/heads/main/naif0008.tls": "cassini_position/lsk/naif0008.tls",
+        "https://raw.githubusercontent.com/AndrewAnnex/spiceypylessonkernels/refs/heads/main/cas00084.tsc": "cassini_position/sclk/cas00084.tsc",
+        "https://raw.githubusercontent.com/AndrewAnnex/spiceypylessonkernels/refs/heads/main/cpck05Mar2004.tpc": "cassini_position/pck/cpck05Mar2004.tpc",
+        "https://raw.githubusercontent.com/AndrewAnnex/spiceypylessonkernels/refs/heads/main/cas_v37.tf": "cassini_position/fk/cas_v37.tf",
+        "https://raw.githubusercontent.com/AndrewAnnex/spiceypylessonkernels/refs/heads/main/cas_iss_v09.ti": "cassini_position/ik/cas_iss_v09.ti",
+        "https://raw.githubusercontent.com/AndrewAnnex/spiceypylessonkernels/refs/heads/main/020514_SE_SAT105_s.bsp": "cassini_position/spk/020514_SE_SAT105_s.bsp",
+        "https://raw.githubusercontent.com/AndrewAnnex/spiceypylessonkernels/refs/heads/main/981005_PLTEPH-DE405S_s.bsp": "cassini_position/spk/981005_PLTEPH-DE405S_s.bsp",
+        "https://raw.githubusercontent.com/AndrewAnnex/spiceypylessonkernels/refs/heads/main/030201AP_SK_SM546_T45_s.bsp": "cassini_position/spk/030201AP_SK_SM546_T45_s.bsp"
+    }
+}
