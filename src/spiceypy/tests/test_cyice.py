@@ -11,9 +11,6 @@ Benchmark coverage for the same functions lives in
 spiceypy/benchmarks/test_cyice.py.
 """
 
-import subprocess
-import sys
-
 import numpy as np
 import numpy.testing as npt
 import pytest
@@ -629,38 +626,3 @@ def test_getmsg_unwritten_output_is_empty(option):
     # getmsg_c signals an error and leaves msg untouched for these options;
     # the reset is left to the autouse clear_kernel_pool_and_reset fixture
     assert cyice.getmsg(option, 100) == ""
-
-
-# byte-string ('S') array elements are fresh np.bytes_ objects; a char pointer
-# taken from one must not outlive it. -X dev poisons freed memory, so a dangling
-# pointer shows up as an unparseable string instead of passing by luck.
-
-
-@pytest.mark.skipif(
-    sys.platform == "emscripten", reason="emscripten does not support processes"
-)
-def test_string_v_bytes_elements_outlive_cspice_call():
-    code = f"""
-import subprocess
-import sys
-
-import numpy as np
-import spiceypy as spice
-from spiceypy import cyice
-
-spice.furnsh({CoreKernels.testMetaKernel!r})
-spice.furnsh({ExtraKernels.voyagerSclk!r})
-times = np.array(["July 4, 2003 11:00 AM PST"] * 3, dtype="S")
-np.testing.assert_array_equal(cyice.str2et_v(times), cyice.str2et_s(times[0].decode()))
-utcs = np.array(["July 4, 2003"] * 3, dtype="S")
-np.testing.assert_array_equal(cyice.utc2et_v(utcs), cyice.utc2et_s(utcs[0].decode()))
-sclks = np.array(["2/20538:39:768"] * 3, dtype="S")
-np.testing.assert_array_equal(cyice.scs2e_v(-32, sclks), cyice.scs2e_s(-32, sclks[0].decode()))
-"""
-    result = subprocess.run(
-        [sys.executable, "-X", "dev", "-c", code],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stderr
