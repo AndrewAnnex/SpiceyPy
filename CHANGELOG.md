@@ -4,6 +4,13 @@ All notable changes to SpiceyPy will be documented here
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project tries to adhere to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+ - cyice getelm_s and getelm_v passed CSPICE a buffer sized from the input, but getelm_c always reads two lines; fewer than two lines were read out of bounds. Exactly one pair of lines is now required, and getelm_v checks that frstyr and lines have matching lengths, fixes #596
+ - cyice str2et_v, utc2et_v and scs2e_v took a char pointer from a temporary np.bytes_ element that was freed before the CSPICE call read it (use-after-free with byte-string arrays)
+ - cyice getmsg and qcktrc read an uninitialized, possibly unterminated buffer when CSPICE left it unwritten (a length of 1, or an empty or invalid getmsg option); lengths below 2 now raise ValueError and the buffer is zero-filled
+
 ## [8.4.0] - 2026-11-11
 
 ### Added

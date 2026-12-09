@@ -35,7 +35,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
-from libc.stdlib cimport malloc, free
+from libc.stdlib cimport calloc, free
 from libc.string cimport strlen, memcpy
 from cython      cimport boundscheck, wraparound
 from cpython.float      cimport PyFloat_Check
@@ -247,6 +247,16 @@ cdef inline char[:, ::1] make_char_array(np.ndarray input_array, int max_len):
         memcpy(&output[i, 0], c_encoded, min(elen, max_len - 1))
         output[i, min(elen, max_len - 1)] = 0  # null-terminate
     return output
+
+
+cdef inline char[:, ::1] make_tle_array(np.ndarray lines):
+    # getelm_c has no row-count argument: it always reads exactly two lines of
+    # TLELEN chars. make_char_array sizes its buffer from the input, so a pair
+    # must be enforced here or CSPICE would read past the end of the buffer.
+    cdef char[:, ::1] c_lines = make_char_array(lines, TLELEN)
+    if c_lines.shape[0] != 2:
+        raise ValueError(f"getelm requires exactly 2 TLE lines, got {c_lines.shape[0]}")
+    return c_lines
 
 
 @wraparound(False)
@@ -2364,8 +2374,8 @@ cpdef tuple[float, np.ndarray] getelm_s(
     cdef double c_epoch = 0.0
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_elems = np.empty(10, dtype=np.double, order='C')
     cdef np.double_t[::1] c_elems = p_elems
-    # ge the char memory view
-    cdef const char[:,::1] c_lines = make_char_array(lines, TLELEN)
+    # get the char memory view, validated to hold exactly one pair of lines
+    cdef const char[:,::1] c_lines = make_tle_array(lines)
     cdef const char* c_lines_ptr = &c_lines[0,0]
     # now call getelm
     getelm_c(
@@ -2395,7 +2405,7 @@ def getelm_v(
     https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/getelm_c.html
 
     :param frstyr: Year of earliest representable two-line elements.
-    :param lines: A array of pairs of "lines" containing two-line elements, shape is (2*n_pairs,70).
+    :param lines: An array of pairs of "lines" containing two-line elements, shape is (n_pairs, 2).
     :return:
             The epoch of the elements in seconds past J2000,
             The elements converted to SPICE units (see naif docs for units).
@@ -2403,6 +2413,7 @@ def getelm_v(
     # allocate outputs
     cdef const SpiceInt[::1] c_frstyr = np.asarray(frstyr).astype(np.int32, order='C', casting='same_kind', copy=False)
     cdef Py_ssize_t i, n = c_frstyr.shape[0]
+    _check_same_len(n, lines.shape[0], "frstyr", "lines")
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_epochs = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_epochs = p_epochs
     cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_elems = np.empty((n,10), dtype=np.double, order='C')
@@ -2412,7 +2423,7 @@ def getelm_v(
     cdef char* c_lines_ptr 
     # now call getelm in loop
     for i in range(n):
-        c_lines = make_char_array(lines[i], TLELEN)
+        c_lines = make_tle_array(lines[i])
         c_lines_ptr = &c_lines[0, 0]
         getelm_c(
             c_frstyr[i],
@@ -2438,7 +2449,8 @@ def getelm(
     https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/getelm_c.html
 
     :param frstyr: Year of earliest representable two-line elements.
-    :param lines: A array of pairs of "lines" containing two-line elements, shape is (2*n_pairs,70).
+    :param lines: A pair of "lines" (shape (2,)) when frstyr is a scalar,
+                  or an array of pairs of "lines" (shape (n_pairs, 2)) when frstyr is an array.
     :return:
             The epoch of the elements in seconds past J2000,
             The elements converted to SPICE units (see naif docs for units).
@@ -2467,9 +2479,13 @@ cpdef str getmsg(
     cdef Py_ssize_t length = _default_len_out
     cdef const char* c_option = option
     cdef int c_lenout = lenout
-    if c_lenout <= 0:
-        raise ValueError("lenout must be positive")
-    cdef char* c_msgstr = <char*> malloc((lenout) * sizeof(char))
+    # getmsg_c needs room for one character plus the null terminator; with less
+    # (or an empty option) it returns without writing to msg at all
+    if c_lenout < 2:
+        raise ValueError("lenout must be at least 2")
+    # zero-filled so the buffer is always null-terminated, even when getmsg_c
+    # leaves msg unwritten (e.g. an invalid or empty option)
+    cdef char* c_msgstr = <char*> calloc(lenout, sizeof(char))
     if c_msgstr == NULL:
         raise MemoryError("Unable to allocate memory for traceback string in getmsg.")
     try:
@@ -4342,9 +4358,12 @@ cpdef str qcktrc(
     """
     cdef int c_tracelen = tracelen
     cdef Py_ssize_t length = _default_len_out
-    if c_tracelen <= 0:
-        raise ValueError("tracelen must be positive")
-    cdef char* c_tracestr = <char*> malloc((tracelen) * sizeof(char))
+    # qcktrc_c needs room for one character plus the null terminator; with less
+    # it returns without writing to trace at all
+    if c_tracelen < 2:
+        raise ValueError("tracelen must be at least 2")
+    # zero-filled so the buffer is always null-terminated
+    cdef char* c_tracestr = <char*> calloc(tracelen, sizeof(char))
     if c_tracestr == NULL:
         raise MemoryError("Unable to allocate memory for traceback string in qcktrc.")
     try:
@@ -5585,11 +5604,16 @@ def scs2e_v(
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_ets = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_ets = p_ets
     cdef const char* c_sclkchs
+    cdef object item
     # coerce unicode to a byte-string array
     if sclkchs.dtype.kind == 'U':
         sclkchs = np.char.encode(sclkchs, 'ascii')
+    # hold each element in a named reference: a const char* taken from the
+    # temporary arr[i] would dangle, as Cython releases the temporary (and
+    # CPython frees the np.bytes_) before the CSPICE call reads the string
     for i in range(n):
-        c_sclkchs = sclkchs[i]
+        item = sclkchs[i]
+        c_sclkchs = item
         scs2e_c(
             c_sc,
             c_sclkchs,
@@ -7944,11 +7968,16 @@ def str2et_v(
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_ets = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_ets = p_ets
     cdef const char* c_time
+    cdef object item
     # coerce unicode to a byte-string array
     if times.dtype.kind == 'U':
         times = np.char.encode(times, 'ascii')
+    # hold each element in a named reference: a const char* taken from the
+    # temporary arr[i] would dangle, as Cython releases the temporary (and
+    # CPython frees the np.bytes_) before the CSPICE call reads the string
     for i in range(n):
-        c_time = times[i]
+        item = times[i]
+        c_time = item
         str2et_c(
             c_time,
             &c_ets[i]
@@ -9599,11 +9628,16 @@ def utc2et_v(
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_ets = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_ets = p_ets
     cdef const char* c_utcstr
+    cdef object item
     # coerce unicode to a byte-string array
     if utcstr.dtype.kind == 'U':
         utcstr = np.char.encode(utcstr, 'ascii')
+    # hold each element in a named reference: a const char* taken from the
+    # temporary arr[i] would dangle, as Cython releases the temporary (and
+    # CPython frees the np.bytes_) before the CSPICE call reads the string
     for i in range(n):
-        c_utcstr = utcstr[i]
+        item = utcstr[i]
+        c_utcstr = item
         utc2et_c(
             c_utcstr,
             &c_ets[i]
