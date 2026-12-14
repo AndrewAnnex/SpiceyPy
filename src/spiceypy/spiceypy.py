@@ -968,7 +968,9 @@ def chbigr(degp: int, cp: ndarray, x2s: ndarray, x: float) -> Tuple[float, float
     :param cp: Chebyshev coefficients of input expansion.
     :param x2s: Transformation parameters.
     :param x: Abscissa value of evaluation.
-    :return: Input expansion evaluated at xIntegral evaluated at x.
+    :return:
+            Input expansion evaluated at x.
+            Integral evaluated at x.
     """
     _degp = ctypes.c_int(degp)
     _cp = stypes.to_double_vector(cp)
@@ -989,11 +991,13 @@ def chbint(cp: ndarray, degp: int, x2s: ndarray, x: float) -> Tuple[float, float
 
     https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/chbint_c.html
 
-    :param cp: degp 1 Chebyshev polynomial coefficients.
+    :param cp: degp+1 Chebyshev polynomial coefficients.
     :param degp: Degree of polynomial.
     :param x2s: Transformation parameters of polynomial.
     :param x: Value for which the polynomial is to be evaluated.
-    :return: Value of the polynomial at xValue of the derivative of the polynomial at X.
+    :return:
+            Value of the polynomial at x.
+            Value of the derivative of the polynomial at x.
     """
     _cp = stypes.to_double_vector(cp)
     _degp = ctypes.c_int(degp)
@@ -1013,7 +1017,7 @@ def chbval(cp: ndarray, degp: int, x2s: ndarray, x: float) -> float:
 
     https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/chbval_c.html
 
-    :param cp: degp 1 Chebyshev polynomial coefficients.
+    :param cp: degp+1 Chebyshev polynomial coefficients.
     :param degp: Degree of polynomial.
     :param x2s: Transformation parameters of polynomial.
     :param x: Value for which the polynomial is to be evaluated.
