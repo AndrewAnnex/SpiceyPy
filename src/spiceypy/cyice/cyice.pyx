@@ -95,6 +95,7 @@ Double_8    = Annotated[DoubleArray, Literal[8]]
 Double_10   = Annotated[DoubleArray, Literal[10]]
 Double_N_8  = Annotated[DoubleArray, Literal["N", 8]]
 Double_N_10 = Annotated[DoubleArray, Literal["N", 10]]
+Double_N_2  = Annotated[DoubleArray, Literal["N", 2]]
 Vector      = Annotated[DoubleArray, Literal[3]]
 Vector_N    = Annotated[DoubleArray, Literal["N", 3]]
 Cylindrical_N    = Annotated[DoubleArray, Literal["N", 3]]
@@ -2063,6 +2064,80 @@ def dpr() -> float:
     :return: The number of degrees per radian.
     """
     return dpr_c()
+
+
+@boundscheck(False)
+@wraparound(False)
+def dskxv(
+    pri: bool,
+    const char* target,
+    srflst: Int_N,
+    double et,
+    const char* fixref,
+    vtxarr: Vector_N,
+    dirarr: Vector_N
+    ) -> tuple[Vector_N, Found_N]:
+    """
+    Compute ray-surface intercepts for a set of rays, using data
+    provided by multiple loaded DSK segments.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskxv_c.html
+
+    :param pri: Data prioritization flag.
+    :param target: Target body name.
+    :param srflst: Surface ID list.
+    :param et: Epoch, expressed as seconds past J2000 TDB.
+    :param fixref: Name of target body-fixed reference frame.
+    :param vtxarr: Array of vertices of rays.
+    :param dirarr: Array of direction vectors of rays.
+    :return: Intercept point array and Found flag array.
+    """
+    cdef SpiceBoolean c_pri = SPICETRUE if pri else SPICEFALSE
+    p_srflst = np.asarray(srflst)
+    if p_srflst.size == 0:
+        # an empty list means all surfaces; np.asarray([]) is float64, which
+        # the same_kind cast below would reject
+        p_srflst = np.zeros(0, dtype=np.int32)
+    cdef const SpiceInt[::1] c_srflst = p_srflst.astype(np.int32, order='C', casting='same_kind', copy=False)
+    cdef SpiceInt c_nsurf = c_srflst.shape[0]
+    cdef np.ndarray p_vtxarr = _as_double_array(vtxarr, 2)
+    cdef np.ndarray p_dirarr = _as_double_array(dirarr, 2)
+    _check_dim(p_vtxarr.shape[1], 3, "vtxarr")
+    _check_dim(p_dirarr.shape[1], 3, "dirarr")
+    cdef Py_ssize_t n = p_vtxarr.shape[0]
+    _check_same_len(n, p_dirarr.shape[0], "vtxarr", "dirarr")
+    cdef SpiceInt c_nrays = n
+    # an empty memoryview has no element to take the address of; CSPICE does
+    # not read srflst when nsurf is 0, but give it a valid address anyway
+    cdef SpiceInt c_dummy_srf = 0
+    cdef const SpiceInt* c_srflst_ptr = &c_dummy_srf
+    if c_nsurf > 0:
+        c_srflst_ptr = &c_srflst[0]
+    cdef const void* c_vtxarr = np.PyArray_DATA(p_vtxarr)
+    cdef const void* c_dirarr = np.PyArray_DATA(p_dirarr)
+    # outputs hold at least one row, so the pointers are valid even when
+    # dskxv_c signals SPICE(INVALIDCOUNT) for no rays
+    cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_xptarr = np.zeros((max(n, 1), 3), dtype=np.double, order='C')
+    # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_fndarr = np.zeros(max(n, 1), dtype=np.int32, order='C')
+    cdef void* c_xptarr = np.PyArray_DATA(p_xptarr)
+    cdef SpiceBoolean* c_fndarr = <SpiceBoolean*> np.PyArray_DATA(p_fndarr)
+    with nogil:
+        dskxv_c(
+            c_pri,
+            target,
+            c_nsurf,
+            c_srflst_ptr,
+            et,
+            fixref,
+            c_nrays,
+            c_vtxarr,
+            c_dirarr,
+            c_xptarr,
+            c_fndarr
+        )
+    check_for_spice_error()
+    return p_xptarr[:n], p_fndarr[:n].astype(np.uint8)
 
 
 # E
@@ -4270,6 +4345,51 @@ def latsph(
         return latsph_s(radius, lon, lat)
     else:
         return latsph_v(radius, lon, lat)
+
+
+def latsrf(
+    const char* method,
+    const char* target,
+    double et,
+    const char* fixref,
+    lonlat: Double_N_2
+    ) -> Vector_N:
+    """
+    Map array of planetocentric longitude/latitude coordinate pairs
+    to surface points on a specified target body.
+
+    The surface of the target body may be represented by a triaxial
+    ellipsoid or by topographic data provided by DSK files.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/latsrf_c.html
+
+    :param method: Computation method.
+    :param target: Name of target body.
+    :param et: Epoch in TDB seconds past J2000 TDB.
+    :param fixref: Body-fixed, body-centered target body frame.
+    :param lonlat: Array of longitude/latitude coordinate pairs.
+    :return: Array of surface points.
+    """
+    cdef np.ndarray p_lonlat = _as_double_array(lonlat, 2)
+    _check_dim(p_lonlat.shape[1], 2, "lonlat")
+    cdef Py_ssize_t n = p_lonlat.shape[0]
+    cdef SpiceInt c_npts = n
+    cdef const void* c_lonlat = np.PyArray_DATA(p_lonlat)
+    # at least one row, so the pointer is valid when there are no points
+    cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_srfpts = np.empty((max(n, 1), 3), dtype=np.double, order='C')
+    cdef void* c_srfpts = np.PyArray_DATA(p_srfpts)
+    with nogil:
+        latsrf_c(
+            method,
+            target,
+            et,
+            fixref,
+            c_npts,
+            c_lonlat,
+            c_srfpts
+        )
+    check_for_spice_error()
+    return p_srfpts[:n]
 
 
 @boundscheck(False)
@@ -9211,6 +9331,193 @@ def srfrec(
         return srfrec_s(body, longitude, latitude)
     else:
         return srfrec_v(body, longitude, latitude)
+
+
+@cyice_found_exception_thrower
+def srfc2s(
+    int code,
+    int bodyid,
+    int srflen = _default_len_out
+    ) -> tuple[str, bool] | str:
+    """
+    Translate a surface ID code, together with a body ID code, to the
+    corresponding surface name. If no such name exists, return a
+    string representation of the surface ID code.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/srfc2s_c.html
+
+    :param code: Integer surface ID code to translate to a string.
+    :param bodyid: ID code of body associated with surface.
+    :param srflen: Available space in output string.
+    :return: String corresponding to surface ID code, Found flag (possibly).
+    """
+    cdef SpiceInt c_code = code
+    cdef SpiceInt c_bodyid = bodyid
+    cdef SpiceInt c_srflen = srflen
+    cdef SpiceBoolean c_isname = SPICEFALSE
+    # zero-filled and at least one byte, so the buffer is a valid, terminated
+    # string even when srfc2s_c signals SPICE(STRINGTOOSHORT) for a srflen
+    # below 2 and leaves it unwritten
+    cdef char* c_srfstr = <char*> calloc(max(c_srflen, 1), sizeof(char))
+    if c_srfstr == NULL:
+        raise MemoryError("Unable to allocate memory for surface name string in srfc2s.")
+    try:
+        srfc2s_c(
+            c_code,
+            c_bodyid,
+            c_srflen,
+            c_srfstr,
+            &c_isname
+        )
+        check_for_spice_error()
+        p_srfstr = PyUnicode_DecodeUTF8(c_srfstr, strlen(c_srfstr), "replace")
+        return p_srfstr, PyBool_FromLong(c_isname)
+    finally:
+        free(c_srfstr)
+
+
+@cyice_found_exception_thrower
+def srfcss(
+    int code,
+    const char* bodstr,
+    int srflen = _default_len_out
+    ) -> tuple[str, bool] | str:
+    """
+    Translate a surface ID code, together with a body string, to the
+    corresponding surface name. If no such surface name exists,
+    return a string representation of the surface ID code.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/srfcss_c.html
+
+    :param code: Integer surface ID code to translate to a string.
+    :param bodstr: Name or ID of body associated with surface.
+    :param srflen: Available space in output string.
+    :return: String corresponding to surface ID code, Found flag (possibly).
+    """
+    cdef SpiceInt c_code = code
+    cdef SpiceInt c_srflen = srflen
+    cdef SpiceBoolean c_isname = SPICEFALSE
+    # zero-filled and at least one byte, so the buffer is a valid, terminated
+    # string even when srfcss_c signals SPICE(STRINGTOOSHORT) for a srflen
+    # below 2 and leaves it unwritten
+    cdef char* c_srfstr = <char*> calloc(max(c_srflen, 1), sizeof(char))
+    if c_srfstr == NULL:
+        raise MemoryError("Unable to allocate memory for surface name string in srfcss.")
+    try:
+        srfcss_c(
+            c_code,
+            bodstr,
+            c_srflen,
+            c_srfstr,
+            &c_isname
+        )
+        check_for_spice_error()
+        p_srfstr = PyUnicode_DecodeUTF8(c_srfstr, strlen(c_srfstr), "replace")
+        return p_srfstr, PyBool_FromLong(c_isname)
+    finally:
+        free(c_srfstr)
+
+
+def srfnrm(
+    const char* method,
+    const char* target,
+    double et,
+    const char* fixref,
+    srfpts: Vector_N
+    ) -> Vector_N:
+    """
+    Map array of surface points on a specified target body to
+    the corresponding unit length outward surface normal vectors.
+
+    The surface of the target body may be represented by a triaxial
+    ellipsoid or by topographic data provided by DSK files.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/srfnrm_c.html
+
+    :param method: Computation method.
+    :param target: Name of target body.
+    :param et: Epoch in TDB seconds past J2000 TDB.
+    :param fixref: Body-fixed, body-centered target body frame.
+    :param srfpts: Array of surface points.
+    :return: Array of outward, unit length normal vectors.
+    """
+    cdef np.ndarray p_srfpts = _as_double_array(srfpts, 2)
+    _check_dim(p_srfpts.shape[1], 3, "srfpts")
+    cdef Py_ssize_t n = p_srfpts.shape[0]
+    cdef SpiceInt c_npts = n
+    cdef const void* c_srfpts = np.PyArray_DATA(p_srfpts)
+    # at least one row, so the pointer is valid when there are no points
+    cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_normls = np.empty((max(n, 1), 3), dtype=np.double, order='C')
+    cdef void* c_normls = np.PyArray_DATA(p_normls)
+    with nogil:
+        srfnrm_c(
+            method,
+            target,
+            et,
+            fixref,
+            c_npts,
+            c_srfpts,
+            c_normls
+        )
+    check_for_spice_error()
+    return p_normls[:n]
+
+
+@cyice_found_exception_thrower
+def srfs2c(
+    const char* srfstr,
+    const char* bodstr
+    ) -> tuple[int, bool] | int:
+    """
+    Translate a surface string, together with a body string, to the
+    corresponding surface ID code. The input strings may contain
+    names or integer ID codes.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/srfs2c_c.html
+
+    :param srfstr: Surface name or ID string.
+    :param bodstr: Body name or ID string.
+    :return: Integer surface ID code, Found flag (possibly).
+    """
+    cdef SpiceInt c_code = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    srfs2c_c(
+        srfstr,
+        bodstr,
+        &c_code,
+        &c_found
+    )
+    check_for_spice_error()
+    return c_code, PyBool_FromLong(c_found)
+
+
+@cyice_found_exception_thrower
+def srfscc(
+    const char* srfstr,
+    int bodyid
+    ) -> tuple[int, bool] | int:
+    """
+    Translate a surface string, together with a body ID code, to the
+    corresponding surface ID code. The input surface string may
+    contain a name or an integer ID code.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/srfscc_c.html
+
+    :param srfstr: Surface name or ID string.
+    :param bodyid: Body ID code.
+    :return: Integer surface ID code, Found flag (possibly).
+    """
+    cdef SpiceInt c_bodyid = bodyid
+    cdef SpiceInt c_code = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    srfscc_c(
+        srfstr,
+        c_bodyid,
+        &c_code,
+        &c_found
+    )
+    check_for_spice_error()
+    return c_code, PyBool_FromLong(c_found)
 
 
 @boundscheck(False)

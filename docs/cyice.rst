@@ -238,6 +238,13 @@ The third phase will add functions from the NAIF "Most Used CSPICE APIs" list th
    * pxfrm2
    * getfov
    * getfvn
+   * srfc2s
+   * srfcss
+   * srfs2c
+   * srfscc
+   * latsrf
+   * srfnrm
+   * dskxv
 
 
 Benchmarks

@@ -67,6 +67,33 @@ def load_earth_kernels():
     spice.furnsh(CoreKernels.testMetaKernel)
 
 
+@pytest.fixture
+def load_phobos_dsk():
+    spice.furnsh(CoreKernels.testMetaKernel)
+    spice.furnsh(ExtraKernels.phobosDsk)
+
+
+# surface names and codes from the srfcss_c/srfs2c_c examples
+SURFACE_NAMES_KERNEL = """\\begindata
+NAIF_SURFACE_NAME += ( 'MGS MOLA  64 pixel/deg',
+                       'MGS MOLA 128 pixel/deg',
+                       'PHOBOS GASKELL Q512'     )
+NAIF_SURFACE_CODE += (   1,   2,    1 )
+NAIF_SURFACE_BODY += ( 499, 499,  401 )
+\\begintext
+"""
+
+
+@pytest.fixture
+def load_surface_names(tmp_path):
+    spice.furnsh(CoreKernels.testMetaKernel)
+    kernel = tmp_path / "surface_names.tm"
+    kernel.write_text(SURFACE_NAMES_KERNEL)
+    spice.furnsh(str(kernel))
+    yield
+    spice.unload(str(kernel))
+
+
 @pytest.fixture(autouse=True)
 def clear_kernel_pool_and_reset():
     spice.kclear()
@@ -580,6 +607,24 @@ def test_deltet_v(function, grouped_benchmark, load_core_kernels):
 def test_dpr(function, grouped_benchmark):
     grouped_benchmark(function)
     assert function() == 180.0 / np.arccos(-1.0)
+
+
+@pytest.mark.parametrize("function", [cyice.dskxv, spice.dskxv], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dskxv"], indirect=True)
+def test_dskxv(function, grouped_benchmark, load_phobos_dsk):
+    # 100 rays aimed at the body center from points around the equator
+    lons = np.radians(np.linspace(0.0, 359.0, 100))
+    vtxarr = np.array([spice.latrec(1.0e10, lon, 0.0) for lon in lons])
+    dirarr = -vtxarr
+    xpt, found = grouped_benchmark(
+        function, False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vtxarr, dirarr
+    )
+    assert xpt.shape == (100, 3)
+    assert np.all(found)
+    npt.assert_array_almost_equal(xpt[0], [12.3668, 0.0, 0.0])
+    e_xpt, e_found = spice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vtxarr, dirarr)
+    npt.assert_array_equal(xpt, e_xpt)
+    npt.assert_array_equal(found, e_found)
 
 
 # E
@@ -1291,6 +1336,22 @@ def test_latsph(function, grouped_benchmark):
     res = grouped_benchmark(function, r, lon, lat)
     expected = np.array([r, 90.0 * spice.rpd(), 90.0 * spice.rpd()])
     npt.assert_array_almost_equal(res, expected, decimal=7)
+
+
+@pytest.mark.parametrize("function", [cyice.latsrf, spice.latsrf], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["latsrf"], indirect=True)
+def test_latsrf(function, grouped_benchmark, load_phobos_dsk):
+    lon, lat = np.meshgrid(np.linspace(-np.pi, np.pi, 10), np.linspace(-1.5, 1.5, 10))
+    lonlat = np.column_stack([lon.ravel(), lat.ravel()])
+    res = grouped_benchmark(
+        function, "DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", lonlat
+    )
+    assert res.shape == (100, 3)
+    expected = spice.latsrf("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", lonlat)
+    npt.assert_array_equal(res, expected)
+    # the points lie at the requested longitudes and latitudes
+    _, rlon, rlat = spice.reclat(res[37])
+    npt.assert_array_almost_equal([rlon, rlat], lonlat[37], decimal=12)
 
 
 @pytest.mark.parametrize(
@@ -2752,6 +2813,54 @@ def test_srfrec_v(function, grouped_benchmark, load_core_kernels):
     expected = np.array([[-906.24919474, 5139.59458217, 3654.29989637]])
     expected_v = np.repeat(expected, 100, axis=0)
     npt.assert_array_almost_equal(res, expected_v, decimal=7)
+
+
+@pytest.mark.parametrize("function", [cyice.srfc2s, spice.srfc2s], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["srfc2s"], indirect=True)
+def test_srfc2s(function, grouped_benchmark, load_surface_names):
+    assert grouped_benchmark(function, 1, 499) == "MGS MOLA  64 pixel/deg"
+    assert function(1, 401) == "PHOBOS GASKELL Q512"
+    assert function(2, 499) == "MGS MOLA 128 pixel/deg"
+
+
+@pytest.mark.parametrize("function", [cyice.srfcss, spice.srfcss], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["srfcss"], indirect=True)
+def test_srfcss(function, grouped_benchmark, load_surface_names):
+    assert grouped_benchmark(function, 1, "MARS") == "MGS MOLA  64 pixel/deg"
+    assert function(1, "PHOBOS") == "PHOBOS GASKELL Q512"
+    assert function(2, "499") == "MGS MOLA 128 pixel/deg"
+
+
+@pytest.mark.parametrize("function", [cyice.srfnrm, spice.srfnrm], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["srfnrm"], indirect=True)
+def test_srfnrm(function, grouped_benchmark, load_phobos_dsk):
+    lon, lat = np.meshgrid(np.linspace(-np.pi, np.pi, 10), np.linspace(-1.5, 1.5, 10))
+    lonlat = np.column_stack([lon.ravel(), lat.ravel()])
+    srfpts = cyice.latsrf("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", lonlat)
+    res = grouped_benchmark(
+        function, "DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", srfpts
+    )
+    assert res.shape == (100, 3)
+    npt.assert_array_almost_equal(np.linalg.norm(res, axis=1), np.ones(100))
+    expected = spice.srfnrm("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", srfpts)
+    npt.assert_array_equal(res, expected)
+
+
+@pytest.mark.parametrize("function", [cyice.srfs2c, spice.srfs2c], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["srfs2c"], indirect=True)
+def test_srfs2c(function, grouped_benchmark, load_surface_names):
+    assert grouped_benchmark(function, "MGS MOLA  64 pixel/deg", "MARS") == 1
+    assert function("PHOBOS GASKELL Q512", "PHOBOS") == 1
+    assert function("MGS MOLA 128 pixel/deg", "499") == 2
+    assert function("2", "499") == 2
+
+
+@pytest.mark.parametrize("function", [cyice.srfscc, spice.srfscc], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["srfscc"], indirect=True)
+def test_srfscc(function, grouped_benchmark, load_surface_names):
+    assert grouped_benchmark(function, "MGS MOLA  64 pixel/deg", 499) == 1
+    assert function("PHOBOS GASKELL Q512", 401) == 1
+    assert function("2", 499) == 2
 
 
 @pytest.mark.parametrize(
