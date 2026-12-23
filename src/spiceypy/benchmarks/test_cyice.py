@@ -222,6 +222,13 @@ def test_bodc2n_v(function, grouped_benchmark, load_core_kernels):
     npt.assert_array_equal(res, [spice.bodc2n(int(c)) for c in codes])
 
 
+@pytest.mark.parametrize("function", [cyice.bodfnd, spice.bodfnd], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["bodfnd"], indirect=True)
+def test_bodfnd(function, grouped_benchmark, load_core_kernels):
+    assert grouped_benchmark(function, 599, "RADII") is True
+    assert function(599, "NOT_AN_ITEM") is False
+
+
 @pytest.mark.parametrize(
     "function", [cyice.bodn2c_s, cyice.bodn2c, spice.bodn2c], ids=get_module_name
 )
@@ -254,6 +261,28 @@ def test_bodvrd(function, grouped_benchmark, load_core_kernels):
 
 
 # C
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.cidfrm_s, cyice.cidfrm, spice.cidfrm], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["cidfrm"], indirect=True)
+def test_cidfrm(function, grouped_benchmark, load_core_kernels):
+    frcode, frname = grouped_benchmark(function, 501)
+    assert (frcode, frname) == (10023, "IAU_IO")
+    assert function(399) == (10013, "IAU_EARTH")
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.cidfrm_v, cyice.cidfrm], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["cidfrm_v"], indirect=True)
+def test_cidfrm_v(function, grouped_benchmark, load_core_kernels):
+    cents = np.tile(np.array([501, 399, 301, 10], dtype=np.int32), 25)
+    frcodes, frnames = grouped_benchmark(function, cents)
+    assert frcodes.shape == frnames.shape == (100,)
+    npt.assert_array_equal(frcodes[:4], [10023, 10013, 10020, 10010])
+    npt.assert_array_equal(frnames[:4], ["IAU_IO", "IAU_EARTH", "IAU_MOON", "IAU_SUN"])
 
 
 @pytest.mark.parametrize(
@@ -344,6 +373,28 @@ def test_ckgpav_v(function, grouped_benchmark, load_cassini_kernels):
 def test_clight(function, grouped_benchmark):
     grouped_benchmark(function)
     assert function() == 299792.458
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.cnmfrm_s, cyice.cnmfrm, spice.cnmfrm], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["cnmfrm"], indirect=True)
+def test_cnmfrm(function, grouped_benchmark, load_core_kernels):
+    frcode, frname = grouped_benchmark(function, "IO")
+    assert (frcode, frname) == (10023, "IAU_IO")
+    assert function("earth") == (10013, "IAU_EARTH")
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.cnmfrm_v, cyice.cnmfrm], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["cnmfrm_v"], indirect=True)
+def test_cnmfrm_v(function, grouped_benchmark, load_core_kernels):
+    cnames = np.tile(np.array(["IO", "EARTH", "MOON", "SUN"]), 25)
+    frcodes, frnames = grouped_benchmark(function, cnames)
+    assert frcodes.shape == frnames.shape == (100,)
+    npt.assert_array_equal(frcodes[:4], [10023, 10013, 10020, 10010])
+    npt.assert_array_equal(frnames[:4], ["IAU_IO", "IAU_EARTH", "IAU_MOON", "IAU_SUN"])
 
 
 @pytest.mark.parametrize(
@@ -864,6 +915,29 @@ def test_getelm_v(function, grouped_benchmark, load_core_kernels):
     assert isinstance(res[1], np.ndarray)
     assert len(res[0]) == 100
     assert res[1].shape == (100, 10)
+
+
+@pytest.mark.parametrize("function", [cyice.getfov, spice.getfov], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["getfov"], indirect=True)
+def test_getfov(function, grouped_benchmark, load_cassini_kernels):
+    camid = spice.bodn2c("CASSINI_ISS_NAC")
+    shape, frame, bsight, n, bounds = grouped_benchmark(function, camid, 4)
+    assert shape == "RECTANGLE"
+    assert frame == "CASSINI_ISS_NAC"
+    npt.assert_array_almost_equal(bsight, [0.0, 0.0, 1.0])
+    assert n == 4
+    assert bounds.shape == (4, 3)
+    npt.assert_array_equal(bounds, spice.getfov(camid, 4)[4])
+
+
+@pytest.mark.parametrize("function", [cyice.getfvn, spice.getfvn], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["getfvn"], indirect=True)
+def test_getfvn(function, grouped_benchmark, load_cassini_kernels):
+    shape, frame, bsight, n, bounds = grouped_benchmark(function, "CASSINI_ISS_NAC", 4)
+    assert shape == "RECTANGLE"
+    assert frame == "CASSINI_ISS_NAC"
+    assert n == 4
+    npt.assert_array_equal(bounds, spice.getfov(spice.bodn2c("CASSINI_ISS_NAC"), 4)[4])
 
 
 @pytest.mark.parametrize("function", [cyice.getmsg, spice.getmsg], ids=get_module_name)
@@ -1513,6 +1587,36 @@ def test_pxform_v(function, grouped_benchmark, load_core_kernels):
     grouped_benchmark(function, "IAU_EARTH", "J2000", et)
     res = function("IAU_EARTH", "J2000", et)
     assert isinstance(res, np.ndarray)
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.pxfrm2_s, cyice.pxfrm2, spice.pxfrm2], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["pxfrm2"], indirect=True)
+def test_pxfrm2(function, grouped_benchmark, load_core_kernels):
+    et1 = spice.str2et("January 1, 2005")
+    et2 = et1 + 3600.0
+    res = grouped_benchmark(function, "IAU_EARTH", "IAU_MOON", et1, et2)
+    # J2000 is inertial, so the two epoch transform factors through it
+    expected = spice.pxform("J2000", "IAU_MOON", et2) @ spice.pxform(
+        "IAU_EARTH", "J2000", et1
+    )
+    npt.assert_array_almost_equal(res, expected, decimal=14)
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.pxfrm2_v, cyice.pxfrm2], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["pxfrm2_v"], indirect=True)
+def test_pxfrm2_v(function, grouped_benchmark, load_core_kernels):
+    et1 = spice.str2et("January 1, 2005")
+    etfroms = et1 + np.arange(1000) * 60.0
+    ettos = etfroms + 3600.0
+    res = grouped_benchmark(function, "IAU_EARTH", "IAU_MOON", etfroms, ettos)
+    assert res.shape == (1000, 3, 3)
+    npt.assert_array_equal(
+        res[7], cyice.pxfrm2_s("IAU_EARTH", "IAU_MOON", etfroms[7], ettos[7])
+    )
 
 
 # Q

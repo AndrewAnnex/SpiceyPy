@@ -232,6 +232,12 @@ The third phase will add functions from the NAIF "Most Used CSPICE APIs" list th
    * gcpool
    * gdpool
    * gipool
+   * bodfnd
+   * cidfrm
+   * cnmfrm
+   * pxfrm2
+   * getfov
+   * getfvn
 
 
 Benchmarks
