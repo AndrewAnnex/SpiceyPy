@@ -187,6 +187,18 @@ cdef extern from "SpiceUsr.h" nogil:
 
     cdef SpiceDouble dpr_c()
 
+    cdef void dskxv_c(SpiceBoolean       pri,
+                      ConstSpiceChar   * target,
+                      SpiceInt           nsurf,
+                      ConstSpiceInt    * srflst,
+                      SpiceDouble        et,
+                      ConstSpiceChar   * fixref,
+                      SpiceInt           nrays,
+                      const void       * vtxarr,
+                      const void       * dirarr,
+                      void             * xptarr,
+                      SpiceBoolean     * fndarr)
+
     #E
 
     cdef void et2lst_c(SpiceDouble        et,
@@ -384,6 +396,14 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceDouble *  rho,
                        SpiceDouble *  colat,
                        SpiceDouble *  slon)
+
+    cdef void latsrf_c(ConstSpiceChar * method,
+                       ConstSpiceChar * target,
+                       SpiceDouble      et,
+                       ConstSpiceChar * fixref,
+                       SpiceInt         npts,
+                       const void     * lonlat,
+                       void           * srfpts)
 
     cdef void limbpt_c(ConstSpiceChar      * method,
                        ConstSpiceChar      * target,
@@ -692,6 +712,36 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceDouble   lon,
                        SpiceDouble   lat,
                        SpiceDouble[3]   rectan)
+
+    cdef void srfc2s_c(SpiceInt        code,
+                       SpiceInt        bodyid,
+                       SpiceInt        srflen,
+                       SpiceChar     * srfstr,
+                       SpiceBoolean  * isname)
+
+    cdef void srfcss_c(SpiceInt         code,
+                       ConstSpiceChar * bodstr,
+                       SpiceInt         srflen,
+                       SpiceChar      * srfstr,
+                       SpiceBoolean   * isname)
+
+    cdef void srfnrm_c(ConstSpiceChar * method,
+                       ConstSpiceChar * target,
+                       SpiceDouble      et,
+                       ConstSpiceChar * fixref,
+                       SpiceInt         npts,
+                       const void     * srfpts,
+                       void           * normls)
+
+    cdef void srfs2c_c(ConstSpiceChar * srfstr,
+                       ConstSpiceChar * bodstr,
+                       SpiceInt       * code,
+                       SpiceBoolean   * found)
+
+    cdef void srfscc_c(ConstSpiceChar * surfce,
+                       SpiceInt         bodyid,
+                       SpiceInt       * surfid,
+                       SpiceBoolean   * found)
 
     cdef void subpnt_c(ConstSpiceChar * method,
                        ConstSpiceChar * target,

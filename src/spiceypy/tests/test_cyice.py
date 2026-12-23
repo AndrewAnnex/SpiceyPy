@@ -24,8 +24,11 @@ from spiceypy.utils.exceptions import (
     SpiceBOUNDARYTOOBIG,
     SpiceEMPTYSTRING,
     SpiceIDCODENOTFOUND,
+    SpiceINVALIDCOUNT,
     SpiceKERNELVARNOTFOUND,
     SpiceORBITDECAY,
+    SpicePOINTNOTINSEGMENT,
+    SpicePOINTNOTONSURFACE,
     SpiceSTRINGTOOSHORT,
     SpiceVALUEOUTOFRANGE,
 )
@@ -1039,3 +1042,208 @@ def test_frame_names_truncated_to_lenout(load_core_kernels, monkeypatch):
     assert cyice.cnmfrm_s("IO", 5) == expected
     frcodes, frnames, found = cyice.cnmfrm_v(np.array(["IO"]), 5)
     assert (frcodes[0], frnames[0], bool(found[0])) == expected
+
+
+# surfaces: names and codes, and DSK-based points, normals and intercepts
+
+SURFACE_NAMES_KERNEL = """\\begindata
+NAIF_SURFACE_NAME += ( 'MGS MOLA  64 pixel/deg',
+                       'MGS MOLA 128 pixel/deg',
+                       'PHOBOS GASKELL Q512'     )
+NAIF_SURFACE_CODE += (   1,   2,    1 )
+NAIF_SURFACE_BODY += ( 499, 499,  401 )
+\\begintext
+"""
+
+
+@pytest.fixture
+def load_surface_names(tmp_path):
+    spice.furnsh(CoreKernels.testMetaKernel)
+    kernel = tmp_path / "surface_names.tm"
+    kernel.write_text(SURFACE_NAMES_KERNEL)
+    spice.furnsh(str(kernel))
+    yield
+    spice.unload(str(kernel))
+
+
+@pytest.fixture
+def load_phobos_dsk():
+    spice.furnsh(CoreKernels.testMetaKernel)
+    spice.furnsh(ExtraKernels.phobosDsk)
+
+
+surface_name_calls = [
+    pytest.param(lambda m: m.srfc2s(99, 499), id="srfc2s"),
+    pytest.param(lambda m: m.srfcss(99, "MARS"), id="srfcss"),
+    pytest.param(lambda m: m.srfs2c("NOT A SURFACE", "MARS"), id="srfs2c"),
+    pytest.param(lambda m: m.srfscc("NOT A SURFACE", 499), id="srfscc"),
+]
+
+
+@pytest.mark.parametrize("call", surface_name_calls)
+def test_surface_lookup_not_found(call, load_surface_names, monkeypatch):
+    with pytest.raises(NotFoundError):
+        call(cyice)
+    assert not spice.failed()
+    # with the check off, the result and flag match ctypes
+    monkeypatch.setattr(spice.config, "catch_false_founds", False)
+    res = call(cyice)
+    assert res == call(spice)
+    assert res[1] is False
+
+
+def test_surface_code_to_string_unknown_code(load_surface_names, monkeypatch):
+    # srfc2s/srfcss return the code as a string when no name is known
+    monkeypatch.setattr(spice.config, "catch_false_founds", False)
+    assert cyice.srfc2s(99, 499) == ("99", False)
+    assert cyice.srfcss(99, "MARS") == ("99", False)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda m: m.srfc2s(1, 499, 5), id="srfc2s"),
+        pytest.param(lambda m: m.srfcss(1, "MARS", 5), id="srfcss"),
+    ],
+)
+def test_surface_names_truncated_to_srflen(call, load_surface_names):
+    res = call(cyice)
+    assert res == call(spice)
+    assert len(res) <= 4
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda: cyice.srfc2s(1, 499, 1), id="srfc2s-1"),
+        pytest.param(lambda: cyice.srfc2s(1, 499, 0), id="srfc2s-0"),
+        pytest.param(lambda: cyice.srfcss(1, "MARS", -3), id="srfcss-negative"),
+    ],
+)
+def test_surface_srflen_too_short(call, load_surface_names):
+    with pytest.raises(SpiceSTRINGTOOSHORT):
+        call()
+    assert not spice.failed()
+
+
+def _lonlat_grid():
+    lon, lat = np.meshgrid(np.linspace(-3.0, 3.0, 4), np.linspace(-1.2, 1.2, 3))
+    return np.column_stack([lon.ravel(), lat.ravel()])
+
+
+def _rays(n=8):
+    lons = np.linspace(0.0, 6.0, n)
+    vtx = np.array([spice.latrec(1.0e4, lon, 0.1) for lon in lons])
+    return vtx, -vtx
+
+
+def _readonly(a):
+    a = np.array(a)
+    a.flags.writeable = False
+    return a
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        pytest.param(lambda a: a, id="ndarray"),
+        pytest.param(lambda a: a.tolist(), id="list"),
+        pytest.param(lambda a: np.asfortranarray(a), id="fortran"),
+        pytest.param(lambda a: np.repeat(a, 2, axis=0)[::2], id="strided"),
+        pytest.param(_readonly, id="readonly"),
+    ],
+)
+def test_dsk_point_functions_accept_array_forms(form, load_phobos_dsk):
+    lonlat = _lonlat_grid()
+    pts = cyice.latsrf("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", form(lonlat))
+    npt.assert_array_equal(pts, spice.latsrf("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", lonlat))
+    nrm = cyice.srfnrm("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", form(pts))
+    npt.assert_array_equal(nrm, spice.srfnrm("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", pts))
+    vtx, dirs = _rays()
+    xpt, found = cyice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", form(vtx), form(dirs))
+    e_xpt, e_found = spice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vtx, dirs)
+    npt.assert_array_equal(xpt, e_xpt)
+    npt.assert_array_equal(found, e_found)
+
+
+bad_shape_calls = [
+    pytest.param(lambda: cyice.latsrf("ELLIPSOID", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros((2, 3))), ValueError, id="latsrf-dim"),
+    pytest.param(lambda: cyice.latsrf("ELLIPSOID", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros(2)), ValueError, id="latsrf-1d"),
+    pytest.param(lambda: cyice.latsrf("ELLIPSOID", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros((2, 2), dtype=np.int64)), TypeError, id="latsrf-int"),
+    pytest.param(lambda: cyice.srfnrm("ELLIPSOID", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros((2, 2))), ValueError, id="srfnrm-dim"),
+    pytest.param(lambda: cyice.srfnrm("ELLIPSOID", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros(3)), ValueError, id="srfnrm-1d"),
+    pytest.param(lambda: cyice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", np.ones((2, 3)), np.ones((3, 3))), ValueError, id="dskxv-lengths"),
+    pytest.param(lambda: cyice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", np.ones((2, 3)), np.ones((2, 2))), ValueError, id="dskxv-dir-dim"),
+    pytest.param(lambda: cyice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", np.ones((2, 4)), np.ones((2, 3))), ValueError, id="dskxv-vtx-dim"),
+    pytest.param(lambda: cyice.dskxv(False, "PHOBOS", [1.5], 0.0, "IAU_PHOBOS", np.ones((1, 3)), np.ones((1, 3))), TypeError, id="dskxv-float-srflst"),
+    pytest.param(lambda: cyice.dskxv(False, "PHOBOS", [[1]], 0.0, "IAU_PHOBOS", np.ones((1, 3)), np.ones((1, 3))), ValueError, id="dskxv-2d-srflst"),
+]
+
+
+@pytest.mark.parametrize("call, error", bad_shape_calls)
+def test_dsk_point_functions_reject_bad_shapes(call, error, load_phobos_dsk):
+    # checked before any pointer reaches CSPICE, which reads a fixed number
+    # of doubles per point or ray
+    with pytest.raises(error):
+        call()
+    assert not spice.failed()
+
+
+def test_latsrf_srfnrm_empty_inputs(load_phobos_dsk):
+    pts = cyice.latsrf("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros((0, 2)))
+    assert pts.shape == (0, 3)
+    nrm = cyice.srfnrm("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", np.zeros((0, 3)))
+    assert nrm.shape == (0, 3)
+    assert not spice.failed()
+
+
+def test_dskxv_no_rays_signals_invalid_count(load_phobos_dsk):
+    with pytest.raises(SpiceINVALIDCOUNT):
+        cyice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", np.zeros((0, 3)), np.zeros((0, 3)))
+    assert not spice.failed()
+
+
+def test_srfnrm_point_off_surface(load_phobos_dsk):
+    off = np.array([[100.0, 0.0, 0.0]])
+    with pytest.raises(SpicePOINTNOTONSURFACE):
+        cyice.srfnrm("ELLIPSOID", "PHOBOS", 0.0, "IAU_PHOBOS", off)
+    assert not spice.failed()
+    # with DSK data, a point outside every segment is a different error
+    with pytest.raises(SpicePOINTNOTINSEGMENT):
+        cyice.srfnrm("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", off)
+    assert not spice.failed()
+
+
+def _phobos_surface_id():
+    handle = spice.kdata(0, "DSK")[3]
+    return spice.dskgd(handle, spice.dlabfs(handle)).surfce
+
+
+@pytest.mark.parametrize(
+    "make_srflst",
+    [
+        pytest.param(lambda s: [], id="empty-list"),
+        pytest.param(lambda s: np.array([], dtype=np.int64), id="empty-int64"),
+        pytest.param(lambda s: [s], id="list"),
+        pytest.param(lambda s: np.array([s], dtype=np.int64), id="int64"),
+    ],
+)
+def test_dskxv_surface_lists(make_srflst, load_phobos_dsk):
+    srflst = make_srflst(_phobos_surface_id())
+    vtx, dirs = _rays()
+    xpt, found = cyice.dskxv(False, "PHOBOS", srflst, 0.0, "IAU_PHOBOS", vtx, dirs)
+    e_xpt, e_found = spice.dskxv(False, "PHOBOS", list(srflst), 0.0, "IAU_PHOBOS", vtx, dirs)
+    npt.assert_array_equal(xpt, e_xpt)
+    npt.assert_array_equal(found, e_found)
+    assert found.dtype == np.uint8 and np.all(found)
+
+
+def test_dskxv_misses(load_phobos_dsk):
+    # rays pointing away from the body miss; their intercepts are zeros
+    vtx, dirs = _rays(4)
+    dirs[1] = -dirs[1]
+    dirs[3] = -dirs[3]
+    xpt, found = cyice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vtx, dirs)
+    npt.assert_array_equal(found, [1, 0, 1, 0])
+    npt.assert_array_equal(found, spice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vtx, dirs)[1])
+    npt.assert_array_equal(xpt[[1, 3]], np.zeros((2, 3)))
