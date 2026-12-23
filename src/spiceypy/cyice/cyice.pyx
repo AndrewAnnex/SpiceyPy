@@ -231,22 +231,121 @@ cdef inline int _check_dim(Py_ssize_t got, Py_ssize_t expected, str name) except
     return 0
 
 
-@boundscheck(False)
-@wraparound(False)
-cdef inline char[:, ::1] make_char_array(np.ndarray input_array, int max_len):
-    cdef const char *c_encoded
-    cdef bytes encoded
-    cdef Py_ssize_t elen, i, n = input_array.shape[0]
-    cdef char[:, ::1] output = np.zeros((n, max_len), dtype=np.uint8, order='C') 
+cdef np.ndarray _c_string_rows(np.ndarray arr, Py_ssize_t row_len=0):
+    # Copy a 1-D array of strings into a zero-filled (n, row_len) char buffer,
+    # one null-terminated C string per row, so the CSPICE loops in the string
+    # _v functions read straight from memory the buffer owns, with the GIL
+    # released. This replaces np.char.encode plus a Python object per element,
+    # which cost more than the CSPICE calls for fast routines, and made it easy
+    # to hand CSPICE a char* into an already freed temporary.
+    #
+    # U arrays are converted from their UCS4 code points directly; a non-ASCII
+    # character raises the same UnicodeEncodeError as encoding to ASCII would.
+    # S arrays are copied as is. Object arrays of str/bytes are encoded per item.
+    # row_len 0 sizes rows to fit the longest string; otherwise every string
+    # must fit in row_len - 1 characters, else ValueError.
+    if np.PyArray_NDIM(arr) != 1:
+        raise ValueError(f"expected a 1-D array of strings, got {np.PyArray_NDIM(arr)}-D")
+    cdef int typenum = np.PyArray_TYPE(arr)
+    cdef Py_ssize_t i, j, width, n = arr.shape[0]
+    cdef const char* src
+    cdef const Py_UCS4* usrc
+    cdef Py_UCS4 cp
+    cdef char* dst
+    cdef np.ndarray out
+    cdef list items
+    cdef object item
+    cdef bytes bitem
+    if typenum == np.NPY_OBJECT:
+        items = []
+        for item in arr:
+            if isinstance(item, str):
+                item = (<str> item).encode('ascii')
+            elif not isinstance(item, bytes):
+                raise TypeError(f"expected str or bytes, got {type(item).__name__}")
+            items.append(item)
+        width = max([len(<bytes> item) for item in items], default=0)
+        if row_len == 0:
+            row_len = width + 1
+        out = np.zeros((n, row_len), dtype=np.uint8, order='C')
+        dst = <char*> np.PyArray_DATA(out)
+        for i in range(n):
+            bitem = items[i]
+            width = len(bitem)
+            if width >= row_len:
+                raise ValueError(f"String at index {i} is too long for max_len={row_len}")
+            memcpy(dst + i*row_len, <const char*> bitem, width)
+        return out
+    elif typenum == np.NPY_UNICODE or typenum == np.NPY_STRING:
+        # the UCS4 reads below need native byte order and aligned elements
+        if not (np.PyArray_ISNOTSWAPPED(arr) and np.PyArray_ISALIGNED(arr)):
+            arr = np.ascontiguousarray(arr, dtype=arr.dtype.newbyteorder('='))
+        width = np.PyArray_ITEMSIZE(arr) // 4 if typenum == np.NPY_UNICODE else np.PyArray_ITEMSIZE(arr)
+    else:
+        raise TypeError(f"expected an array of str or bytes, got dtype {arr.dtype}")
+    if row_len == 0:
+        row_len = width + 1
+    out = np.zeros((n, row_len), dtype=np.uint8, order='C')
+    dst = <char*> np.PyArray_DATA(out)
+    cdef Py_ssize_t stride = np.PyArray_STRIDE(arr, 0)
+    cdef const char* data = <const char*> np.PyArray_DATA(arr)
     for i in range(n):
-        encoded = input_array[i].encode('ascii') 
-        elen = len(encoded)
-        c_encoded = encoded 
-        if elen >= max_len:
-            raise ValueError(f"String at index {i} is too long for max_len={max_len}")
-        memcpy(&output[i, 0], c_encoded, min(elen, max_len - 1))
-        output[i, min(elen, max_len - 1)] = 0  # null-terminate
-    return output
+        src = data + i*stride
+        if typenum == np.NPY_STRING:
+            for j in range(width):
+                if src[j] == 0:
+                    break
+                if j >= row_len - 1:
+                    raise ValueError(f"String at index {i} is too long for max_len={row_len}")
+                dst[i*row_len + j] = src[j]
+        else:
+            usrc = <const Py_UCS4*> src
+            for j in range(width):
+                cp = usrc[j]
+                if cp == 0:
+                    break
+                if cp > 127:
+                    # raises the UnicodeEncodeError for the offending string
+                    str(arr[i]).encode('ascii')
+                if j >= row_len - 1:
+                    raise ValueError(f"String at index {i} is too long for max_len={row_len}")
+                dst[i*row_len + j] = <char> cp
+    return out
+
+
+cdef inline bint _is_space(unsigned char c) noexcept nogil:
+    # the characters bytes.rstrip() strips
+    return c == 32 or (9 <= c <= 13)
+
+
+cdef np.ndarray _c_string_rows_to_unicode(np.ndarray buf):
+    # Convert the zero-filled (n, width) uint8 C-contiguous buffer a string _v
+    # function had CSPICE write into to a U{width} array in one pass: each row
+    # up to its null terminator, with trailing whitespace stripped as
+    # np.char.rstrip did. A non-ASCII byte raises the same UnicodeDecodeError
+    # the S to U cast did. Replaces view(S) -> np.char.rstrip -> astype(U),
+    # which built two intermediate arrays.
+    cdef Py_ssize_t i, j, ln, n = buf.shape[0], width = buf.shape[1]
+    cdef const unsigned char* base = <const unsigned char*> np.PyArray_DATA(buf)
+    cdef const unsigned char* row
+    cdef np.ndarray out = np.zeros(n, dtype=np.dtype(('U', width)))
+    cdef Py_UCS4* dst = <Py_UCS4*> np.PyArray_DATA(out)
+    for i in range(n):
+        row = base + i*width
+        ln = 0
+        while ln < width and row[ln] != 0:
+            ln += 1
+        while ln > 0 and _is_space(row[ln - 1]):
+            ln -= 1
+        for j in range(ln):
+            if row[j] > 127:
+                (<bytes> row[:ln]).decode('ascii')
+            dst[i*width + j] = row[j]
+    return out
+
+
+cdef inline char[:, ::1] make_char_array(np.ndarray input_array, int max_len):
+    return _c_string_rows(input_array, max_len)
 
 
 cdef inline char[:, ::1] make_tle_array(np.ndarray lines):
@@ -691,8 +790,6 @@ def bodc2n_v(
     # even when bodc2n_c signals SPICE(STRINGTOOSHORT) for a lenout below 2
     cdef Py_ssize_t width = max(c_lenout, 1)
     # initialize output arrays
-    p_np_s_dtype = np.dtype(('S', width))
-    p_np_u_dtype = np.dtype(('U', width))
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_names = np.zeros((n, width), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_names = p_names
     cdef char* base = <char*> &c_names[0, 0]
@@ -709,8 +806,7 @@ def bodc2n_v(
             )
     check_for_spice_error()
     # return values
-    py_names = p_names.view(p_np_s_dtype).reshape(n)
-    py_names = np.char.rstrip(py_names).astype(p_np_u_dtype)
+    py_names = _c_string_rows_to_unicode(p_names)
     return py_names, p_found.astype(np.uint8)
 
 
@@ -793,22 +889,17 @@ def bodn2c_v(
     # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
     cdef np.int32_t[::1] c_found = p_found
-    cdef const char* c_name
-    cdef object item
-    # coerce unicode to a byte-string array
-    if names.dtype.kind == 'U':
-        names = np.char.encode(names, 'ascii')
-    # hold each element in a named reference: a const char* taken from the
-    # temporary arr[i] would dangle, as Cython releases the temporary (and
-    # CPython frees the np.bytes_) before the CSPICE call reads the string
-    for i in range(n):
-        item = names[i]
-        c_name = item
-        bodn2c_c(
-            c_name,
-            &c_codes[i],
-            <SpiceBoolean *> &c_found[i]
-        )
+    # one null-terminated row per string, owned by the buffer
+    cdef np.ndarray c_rows = _c_string_rows(names)
+    cdef Py_ssize_t row_len = c_rows.shape[1]
+    cdef const char* c_base = <const char*> np.PyArray_DATA(c_rows)
+    with nogil:
+        for i in range(n):
+            bodn2c_c(
+                c_base + i*row_len,
+                &c_codes[i],
+                <SpiceBoolean *> &c_found[i]
+            )
     check_for_spice_error()
     return p_codes, p_found.astype(np.uint8)
 
@@ -1811,8 +1902,6 @@ def et2lst_v(
     cdef int c_body = body
     cdef double c_lon = lon
     # initialize output arrays
-    p_np_s_dtype = np.dtype(('S', TIMELEN))
-    p_np_u_dtype = np.dtype(('U', TIMELEN))
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_hrs = np.empty(n, dtype=np.int32, order='C')
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_mns = np.empty(n, dtype=np.int32, order='C')
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_scs = np.empty(n, dtype=np.int32, order='C')
@@ -1843,10 +1932,8 @@ def et2lst_v(
             )
     check_for_spice_error()
     # return values
-    py_times = p_times.view(p_np_s_dtype).reshape(n)
-    py_times = np.char.rstrip(py_times).astype(p_np_u_dtype)
-    py_ampms = p_ampms.view(p_np_s_dtype).reshape(n)
-    py_ampms = np.char.rstrip(py_ampms).astype(p_np_u_dtype)
+    py_times = _c_string_rows_to_unicode(p_times)
+    py_ampms = _c_string_rows_to_unicode(p_ampms)
     return p_hrs, p_mns, p_scs, py_times, py_ampms
 
 
@@ -1942,8 +2029,6 @@ def et2utc_v(
     # convert the strings to pointers once
     cdef const char* c_format_str = format_str
     # initialize output arrays
-    p_np_s_dtype = np.dtype(('S', TIMELEN))
-    p_np_u_dtype = np.dtype(('U', TIMELEN))
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_utcstr = np.zeros((n, TIMELEN), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_utcstr = p_utcstr
     cdef char* base = <char*> &c_utcstr[0, 0]
@@ -1959,8 +2044,7 @@ def et2utc_v(
             )
     check_for_spice_error()
     # return values
-    py_utcstr = p_utcstr.view(p_np_s_dtype).reshape(n)
-    py_utcstr = np.char.rstrip(py_utcstr).astype(p_np_u_dtype)
+    py_utcstr = _c_string_rows_to_unicode(p_utcstr)
     return py_utcstr
 
 
@@ -2036,8 +2120,6 @@ def etcal_v(
     cdef Py_ssize_t i, n = c_ets.shape[0]
     # Allocate a 2D buffer of shape (n, TIMELEN) with dtype np.uint8; etcal_c
     # silently truncates output that does not fit (e.g. B.C. or 5 digit years)
-    p_np_s_dtype = np.dtype(('S', TIMELEN))
-    p_np_u_dtype = np.dtype(('U', TIMELEN))
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_results = np.zeros((n, TIMELEN), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_results = p_results
     cdef char* base = <char*> &c_results[0, 0]
@@ -2050,8 +2132,7 @@ def etcal_v(
             )
     check_for_spice_error()
     # return values
-    py_results = p_results.view(p_np_s_dtype).reshape(n)
-    py_results = np.char.rstrip(py_results).astype(p_np_u_dtype)
+    py_results = _c_string_rows_to_unicode(p_results)
     return py_results
 
 
@@ -2523,8 +2604,6 @@ def gcpool(
     # SPICE(STRINGTOOSHORT) for a lenout below 2 without writing to cvals
     cdef Py_ssize_t rows = max(c_room, 1)
     cdef Py_ssize_t width = max(c_lenout, 1)
-    p_np_s_dtype = np.dtype(('S', width))
-    p_np_u_dtype = np.dtype(('U', width))
     # zero-filled, so every row is a terminated string
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_cvals = np.zeros((rows, width), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_cvals = p_cvals
@@ -2540,8 +2619,7 @@ def gcpool(
     )
     check_for_spice_error()
     # return only the c_n rows CSPICE wrote
-    py_cvals = p_cvals[:c_n].view(p_np_s_dtype).reshape(c_n)
-    py_cvals = np.char.rstrip(py_cvals).astype(p_np_u_dtype)
+    py_cvals = _c_string_rows_to_unicode(p_cvals[:c_n])
     return py_cvals, PyBool_FromLong(c_found)
 
 
@@ -5622,8 +5700,6 @@ def scdecd_v(
     cdef const np.double_t[::1] c_sclkdps = _as_double_array(sclkdps, 1)
     cdef Py_ssize_t i, n = c_sclkdps.shape[0]
     # initialize output arrays
-    p_np_s_dtype = np.dtype(('S', _default_len_out))
-    p_np_u_dtype = np.dtype(('U', _default_len_out))
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_sclkchs = np.zeros((n, _default_len_out), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_sclkchs = p_sclkchs
     cdef char* base = <char*> &c_sclkchs[0, 0]
@@ -5637,8 +5713,7 @@ def scdecd_v(
             )
     check_for_spice_error()
     # return values
-    py_sclkchs = p_sclkchs.view(p_np_s_dtype).reshape(n)
-    py_sclkchs = np.char.rstrip(py_sclkchs).astype(p_np_u_dtype)
+    py_sclkchs = _c_string_rows_to_unicode(p_sclkchs)
     return py_sclkchs
 
 
@@ -5713,17 +5788,17 @@ def scencd_v(
     cdef Py_ssize_t i, n = sclkchs.shape[0]
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_sclkdps = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_sclkdps = p_sclkdps
-    cdef const char* c_sclkchs_ptr
-    # TODO possibly this is faster than calling encode via numpy, but it calls a lot of python methods, so see if there is room to improve this
-    cdef bytes encoded
-    for i in range(n):
-        encoded = sclkchs[i].encode('ascii')
-        c_sclkchs_ptr = encoded
-        scencd_c(
-            c_sc,
-            c_sclkchs_ptr,
-            &c_sclkdps[i]
-        )
+    # one null-terminated row per string, owned by the buffer
+    cdef np.ndarray c_rows = _c_string_rows(sclkchs)
+    cdef Py_ssize_t row_len = c_rows.shape[1]
+    cdef const char* c_base = <const char*> np.PyArray_DATA(c_rows)
+    with nogil:
+        for i in range(n):
+            scencd_c(
+                c_sc,
+                c_base + i*row_len,
+                &c_sclkdps[i]
+            )
     check_for_spice_error()
     return p_sclkdps
 
@@ -5893,8 +5968,6 @@ def sce2s_v(
     cdef const np.double_t[::1] c_ets = _as_double_array(ets, 1)
     cdef Py_ssize_t i, n = c_ets.shape[0]
     # initialize output arrays
-    p_np_s_dtype = np.dtype(('S', _default_len_out))
-    p_np_u_dtype = np.dtype(('U', _default_len_out))
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_sclkchs = np.zeros((n, _default_len_out), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_sclkchs = p_sclkchs
     cdef char* base = <char*> &c_sclkchs[0, 0]
@@ -5908,8 +5981,7 @@ def sce2s_v(
             )
     check_for_spice_error()
     # return values
-    py_sclkchs = p_sclkchs.view(p_np_s_dtype).reshape(n)
-    py_sclkchs = np.char.rstrip(py_sclkchs).astype(p_np_u_dtype)
+    py_sclkchs = _c_string_rows_to_unicode(p_sclkchs)
     return py_sclkchs
 
 
@@ -5982,22 +6054,17 @@ def scs2e_v(
     cdef Py_ssize_t i, n = sclkchs.shape[0]
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_ets = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_ets = p_ets
-    cdef const char* c_sclkchs
-    cdef object item
-    # coerce unicode to a byte-string array
-    if sclkchs.dtype.kind == 'U':
-        sclkchs = np.char.encode(sclkchs, 'ascii')
-    # hold each element in a named reference: a const char* taken from the
-    # temporary arr[i] would dangle, as Cython releases the temporary (and
-    # CPython frees the np.bytes_) before the CSPICE call reads the string
-    for i in range(n):
-        item = sclkchs[i]
-        c_sclkchs = item
-        scs2e_c(
-            c_sc,
-            c_sclkchs,
-            &c_ets[i]
-        )
+    # one null-terminated row per string, owned by the buffer
+    cdef np.ndarray c_rows = _c_string_rows(sclkchs)
+    cdef Py_ssize_t row_len = c_rows.shape[1]
+    cdef const char* c_base = <const char*> np.PyArray_DATA(c_rows)
+    with nogil:
+        for i in range(n):
+            scs2e_c(
+                c_sc,
+                c_base + i*row_len,
+                &c_ets[i]
+            )
     check_for_spice_error()
     return p_ets
 
@@ -8346,21 +8413,16 @@ def str2et_v(
     # initialize output
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_ets = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_ets = p_ets
-    cdef const char* c_time
-    cdef object item
-    # coerce unicode to a byte-string array
-    if times.dtype.kind == 'U':
-        times = np.char.encode(times, 'ascii')
-    # hold each element in a named reference: a const char* taken from the
-    # temporary arr[i] would dangle, as Cython releases the temporary (and
-    # CPython frees the np.bytes_) before the CSPICE call reads the string
-    for i in range(n):
-        item = times[i]
-        c_time = item
-        str2et_c(
-            c_time,
-            &c_ets[i]
-        )
+    # one null-terminated row per string, owned by the buffer
+    cdef np.ndarray c_rows = _c_string_rows(times)
+    cdef Py_ssize_t row_len = c_rows.shape[1]
+    cdef const char* c_base = <const char*> np.PyArray_DATA(c_rows)
+    with nogil:
+        for i in range(n):
+            str2et_c(
+                c_base + i*row_len,
+                &c_ets[i]
+            )
     check_for_spice_error()
 
     return p_ets
@@ -9635,8 +9697,6 @@ def timout_v(
     cdef Py_ssize_t i, n = c_ets.shape[0]
     cdef const char* c_pictur = pictur
     # initialize output arrays
-    p_np_s_dtype = np.dtype(('S', TIMELEN))
-    p_np_u_dtype = np.dtype(('U', TIMELEN))
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_outputs = np.zeros((n, TIMELEN), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_outputs = p_outputs
     cdef char* base = <char*> &c_outputs[0, 0]
@@ -9650,8 +9710,7 @@ def timout_v(
             )
     check_for_spice_error()
     # return values
-    py_outputs = p_outputs.view(p_np_s_dtype).reshape(n)
-    py_outputs = np.char.rstrip(py_outputs).astype(p_np_u_dtype)
+    py_outputs = _c_string_rows_to_unicode(p_outputs)
     return py_outputs
 
 
@@ -10006,21 +10065,16 @@ def utc2et_v(
     # initialize output
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_ets = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_ets = p_ets
-    cdef const char* c_utcstr
-    cdef object item
-    # coerce unicode to a byte-string array
-    if utcstr.dtype.kind == 'U':
-        utcstr = np.char.encode(utcstr, 'ascii')
-    # hold each element in a named reference: a const char* taken from the
-    # temporary arr[i] would dangle, as Cython releases the temporary (and
-    # CPython frees the np.bytes_) before the CSPICE call reads the string
-    for i in range(n):
-        item = utcstr[i]
-        c_utcstr = item
-        utc2et_c(
-            c_utcstr,
-            &c_ets[i]
-        )
+    # one null-terminated row per string, owned by the buffer
+    cdef np.ndarray c_rows = _c_string_rows(utcstr)
+    cdef Py_ssize_t row_len = c_rows.shape[1]
+    cdef const char* c_base = <const char*> np.PyArray_DATA(c_rows)
+    with nogil:
+        for i in range(n):
+            utc2et_c(
+                c_base + i*row_len,
+                &c_ets[i]
+            )
     check_for_spice_error()
     return p_ets
 
