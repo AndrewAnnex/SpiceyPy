@@ -98,6 +98,21 @@ cdef extern from "SpiceUsr.h" nogil:
 
     cdef SpiceDouble b1950_c()
 
+    cdef void bodc2n_c(SpiceInt        code,
+                       SpiceInt        namelen,
+                       SpiceChar     * name,
+                       SpiceBoolean  * found)
+
+    cdef void bodn2c_c(ConstSpiceChar * name,
+                       SpiceInt       * code,
+                       SpiceBoolean   * found)
+
+    cdef void bodvrd_c(ConstSpiceChar * body,
+                       ConstSpiceChar * item,
+                       SpiceInt         maxn,
+                       SpiceInt       * dim,
+                       SpiceDouble    * values)
+
     #C
 
     cdef void ckgp_c(SpiceInt            inst,
@@ -211,6 +226,21 @@ cdef extern from "SpiceUsr.h" nogil:
 
     #G
 
+    cdef void gcpool_c(ConstSpiceChar * name,
+                       SpiceInt         start,
+                       SpiceInt         room,
+                       SpiceInt         lenout,
+                       SpiceInt       * n,
+                       void           * cvals,
+                       SpiceBoolean   * found)
+
+    cdef void gdpool_c(ConstSpiceChar * name,
+                       SpiceInt         start,
+                       SpiceInt         room,
+                       SpiceInt       * n,
+                       SpiceDouble    * values,
+                       SpiceBoolean   * found)
+
     cdef void georec_c(SpiceDouble    lon,
                        SpiceDouble    lat,
                        SpiceDouble    alt,
@@ -227,6 +257,13 @@ cdef extern from "SpiceUsr.h" nogil:
     cdef void getmsg_c(ConstSpiceChar * option,
                        SpiceInt         msglen,
                        SpiceChar      * msg)
+
+    cdef void gipool_c(ConstSpiceChar * name,
+                       SpiceInt         start,
+                       SpiceInt         room,
+                       SpiceInt       * n,
+                       SpiceInt       * ivals,
+                       SpiceBoolean   * found)
 
     #H
 

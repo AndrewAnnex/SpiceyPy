@@ -620,6 +620,255 @@ def b1950() -> float:
     """
     return b1950_c()
 
+
+@cyice_found_exception_thrower
+def bodc2n_s(
+    int code,
+    int lenout = _default_len_out
+    ) -> tuple[str, bool] | str:
+    """
+    Scalar version of :py:meth:`~spiceypy.cyice.cyice.bodc2n`
+
+    Translate the SPICE integer code of a body into a common name
+    for that body.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodc2n_c.html
+
+    :param code: Integer ID code to be translated into a name.
+    :param lenout: Maximum length of output name.
+    :return:
+            A common name for the body identified by code,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_code = code
+    cdef SpiceInt c_lenout = lenout
+    cdef SpiceBoolean c_found = SPICEFALSE
+    # zero-filled and at least one byte, so the buffer is a valid, terminated
+    # string even when bodc2n_c signals SPICE(STRINGTOOSHORT) for a lenout
+    # below 2 and leaves it unwritten
+    cdef char* c_name = <char*> calloc(max(c_lenout, 1), sizeof(char))
+    if c_name == NULL:
+        raise MemoryError("Unable to allocate memory for name string in bodc2n.")
+    try:
+        bodc2n_c(
+            c_code,
+            c_lenout,
+            c_name,
+            &c_found
+        )
+        check_for_spice_error()
+        p_name = PyUnicode_DecodeUTF8(c_name, strlen(c_name), "replace")
+        return p_name, PyBool_FromLong(c_found)
+    finally:
+        free(c_name)
+
+
+@boundscheck(False)
+@wraparound(False)
+@cyice_found_exception_thrower
+def bodc2n_v(
+    codes: Int_N,
+    int lenout = _default_len_out
+    ) -> tuple[String_N, Found_N] | String_N:
+    """
+    Vectorized version of :py:meth:`~spiceypy.cyice.cyice.bodc2n`
+
+    Translate the SPICE integer codes of bodies into common names
+    for those bodies.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodc2n_c.html
+
+    :param codes: Integer ID codes to be translated into names.
+    :param lenout: Maximum length of output names.
+    :return:
+            Common names for the bodies identified by codes,
+            Found flags (possibly)
+    """
+    cdef const SpiceInt[::1] c_codes = np.asarray(codes).astype(np.int32, order='C', casting='same_kind', copy=False)
+    cdef Py_ssize_t i, n = c_codes.shape[0]
+    cdef SpiceInt c_lenout = lenout
+    # each row holds at least one byte so every row pointer stays in bounds,
+    # even when bodc2n_c signals SPICE(STRINGTOOSHORT) for a lenout below 2
+    cdef Py_ssize_t width = max(c_lenout, 1)
+    # initialize output arrays
+    p_np_s_dtype = np.dtype(('S', width))
+    p_np_u_dtype = np.dtype(('U', width))
+    cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_names = np.zeros((n, width), dtype=np.uint8, order='C')
+    cdef np.uint8_t[:, ::1] c_names = p_names
+    cdef char* base = <char*> &c_names[0, 0]
+    # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
+    cdef np.int32_t[::1] c_found = p_found
+    with nogil:
+        for i in range(n):
+            bodc2n_c(
+                c_codes[i],
+                c_lenout,
+                base + i*width,
+                <SpiceBoolean *> &c_found[i]
+            )
+    check_for_spice_error()
+    # return values
+    py_names = p_names.view(p_np_s_dtype).reshape(n)
+    py_names = np.char.rstrip(py_names).astype(p_np_u_dtype)
+    return py_names, p_found.astype(np.uint8)
+
+
+def bodc2n(
+    code: int | Int_N,
+    lenout: int = _default_len_out
+    ) -> tuple[str, bool] | str | tuple[String_N, Found_N] | String_N:
+    """
+    Translate the SPICE integer code of a body into a common name
+    for that body.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodc2n_c.html
+
+    :param code: Integer ID code(s) to be translated into a name.
+    :param lenout: Maximum length of output name.
+    :return:
+            A common name for the body identified by code,
+            Found flag(s) (possibly)
+    """
+    if is_scalar(code):
+        return bodc2n_s(code, lenout)
+    else:
+        return bodc2n_v(code, lenout)
+
+
+@cyice_found_exception_thrower
+def bodn2c_s(
+    const char* name
+    ) -> tuple[int, bool] | int:
+    """
+    Scalar version of :py:meth:`~spiceypy.cyice.cyice.bodn2c`
+
+    Translate the name of a body or object to the corresponding SPICE
+    integer ID code.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodn2c_c.html
+
+    :param name: Body name to be translated into a SPICE ID code.
+    :return:
+            SPICE integer ID code for the named body,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_code = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    bodn2c_c(
+        name,
+        &c_code,
+        &c_found
+    )
+    check_for_spice_error()
+    return c_code, PyBool_FromLong(c_found)
+
+
+@boundscheck(False)
+@wraparound(False)
+@cyice_found_exception_thrower
+def bodn2c_v(
+    np.ndarray names
+    ) -> tuple[Int_N, Found_N] | Int_N:
+    """
+    Vectorized version of :py:meth:`~spiceypy.cyice.cyice.bodn2c`
+
+    Translate the names of bodies or objects to the corresponding SPICE
+    integer ID codes.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodn2c_c.html
+
+    :param names: Body names to be translated into SPICE ID codes.
+    :return:
+            SPICE integer ID codes for the named bodies,
+            Found flags (possibly)
+    """
+    if names.ndim != 1:
+        raise ValueError(f'in bodn2c_v, names had ndim {names.ndim}, expected a 1-D array of strings')
+    # initialize c variables
+    cdef Py_ssize_t i, n = names.shape[0]
+    # initialize output arrays
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_codes = np.empty(n, dtype=np.int32, order='C')
+    cdef SpiceInt[::1] c_codes = p_codes
+    # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
+    cdef np.int32_t[::1] c_found = p_found
+    cdef const char* c_name
+    cdef object item
+    # coerce unicode to a byte-string array
+    if names.dtype.kind == 'U':
+        names = np.char.encode(names, 'ascii')
+    # hold each element in a named reference: a const char* taken from the
+    # temporary arr[i] would dangle, as Cython releases the temporary (and
+    # CPython frees the np.bytes_) before the CSPICE call reads the string
+    for i in range(n):
+        item = names[i]
+        c_name = item
+        bodn2c_c(
+            c_name,
+            &c_codes[i],
+            <SpiceBoolean *> &c_found[i]
+        )
+    check_for_spice_error()
+    return p_codes, p_found.astype(np.uint8)
+
+
+def bodn2c(
+    name: str | String_N
+    ) -> tuple[int, bool] | int | tuple[Int_N, Found_N] | Int_N:
+    """
+    Translate the name of a body or object to the corresponding SPICE
+    integer ID code.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodn2c_c.html
+
+    :param name: Body name(s) to be translated into a SPICE ID code.
+    :return:
+            SPICE integer ID code for the named body,
+            Found flag(s) (possibly)
+    """
+    s = scalar_string(name)
+    if s is not None:
+        return bodn2c_s(s)
+    else:
+        return bodn2c_v(name)
+
+
+def bodvrd(
+    const char* bodynm,
+    const char* item,
+    int maxn
+    ) -> tuple[int, Double_N]:
+    """
+    Fetch from the kernel pool the double precision values
+    of an item associated with a body.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodvrd_c.html
+
+    :param bodynm: Body name.
+    :param item:
+                Item for which values are desired,
+                ("RADII", "NUT_PREC_ANGLES", etc.)
+    :param maxn: Maximum number of values that may be returned.
+    :return: tuple of (dim, values), values holds the dim values returned
+    """
+    cdef SpiceInt c_maxn = maxn
+    cdef SpiceInt c_dim = 0
+    # at least one element, so the pointer handed to CSPICE is always valid;
+    # bodvrd_c signals SPICE(ARRAYTOOSMALL) itself when maxn cannot hold the item
+    cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_values = np.empty(max(c_maxn, 1), dtype=np.double, order='C')
+    cdef np.double_t[::1] c_values = p_values
+    bodvrd_c(
+        bodynm,
+        item,
+        c_maxn,
+        &c_dim,
+        &c_values[0]
+    )
+    check_for_spice_error()
+    return c_dim, p_values[:c_dim]
+
+
 # C
 
 
@@ -2243,6 +2492,97 @@ def furnsh(
 
 
 # G
+
+@cyice_found_exception_thrower
+def gcpool(
+    const char* name,
+    int start,
+    int room,
+    int lenout = _default_len_out
+    ) -> tuple[String_N, bool] | String_N:
+    """
+    Return the character value of a kernel variable from the kernel pool.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gcpool_c.html
+
+    :param name: Name of the variable whose value is to be returned.
+    :param start: Which component to start retrieving for name.
+    :param room: The largest number of values to return.
+    :param lenout: The length of the output string.
+    :return:
+            Values associated with name,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_start = start
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_lenout = lenout
+    cdef SpiceInt c_n = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    # at least one row of at least one byte, so the pointer handed to CSPICE is
+    # always valid; gcpool_c signals SPICE(BADARRAYSIZE) for a room below 1 and
+    # SPICE(STRINGTOOSHORT) for a lenout below 2 without writing to cvals
+    cdef Py_ssize_t rows = max(c_room, 1)
+    cdef Py_ssize_t width = max(c_lenout, 1)
+    p_np_s_dtype = np.dtype(('S', width))
+    p_np_u_dtype = np.dtype(('U', width))
+    # zero-filled, so every row is a terminated string
+    cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_cvals = np.zeros((rows, width), dtype=np.uint8, order='C')
+    cdef np.uint8_t[:, ::1] c_cvals = p_cvals
+    cdef char* base = <char*> &c_cvals[0, 0]
+    gcpool_c(
+        name,
+        c_start,
+        c_room,
+        c_lenout,
+        &c_n,
+        <void *> base,
+        &c_found
+    )
+    check_for_spice_error()
+    # return only the c_n rows CSPICE wrote
+    py_cvals = p_cvals[:c_n].view(p_np_s_dtype).reshape(c_n)
+    py_cvals = np.char.rstrip(py_cvals).astype(p_np_u_dtype)
+    return py_cvals, PyBool_FromLong(c_found)
+
+
+@cyice_found_exception_thrower
+def gdpool(
+    const char* name,
+    int start,
+    int room
+    ) -> tuple[Double_N, bool] | Double_N:
+    """
+    Return the d.p. value of a kernel variable from the kernel pool.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gdpool_c.html
+
+    :param name: Name of the variable whose value is to be returned.
+    :param start: Which component to start retrieving for name.
+    :param room: The largest number of values to return.
+    :return:
+            Values associated with name,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_start = start
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_n = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    # at least one element, so the pointer handed to CSPICE is always valid;
+    # gdpool_c signals SPICE(BADARRAYSIZE) itself for a room below 1
+    cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_values = np.empty(max(c_room, 1), dtype=np.double, order='C')
+    cdef np.double_t[::1] c_values = p_values
+    gdpool_c(
+        name,
+        c_start,
+        c_room,
+        &c_n,
+        &c_values[0],
+        &c_found
+    )
+    check_for_spice_error()
+    return p_values[:c_n], PyBool_FromLong(c_found)
+
+
 @boundscheck(False)
 cpdef np.ndarray[np.double_t, ndim=1, mode='c'] georec_s(
     double lon,
@@ -2499,6 +2839,45 @@ cpdef str getmsg(
         return p_msgstr
     finally:
         free(c_msgstr)
+
+
+@cyice_found_exception_thrower
+def gipool(
+    const char* name,
+    int start,
+    int room
+    ) -> tuple[Int_N, bool] | Int_N:
+    """
+    Return the integer value of a kernel variable from the kernel pool.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gipool_c.html
+
+    :param name: Name of the variable whose value is to be returned.
+    :param start: Which component to start retrieving for name.
+    :param room: The largest number of values to return.
+    :return:
+            Values associated with name,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_start = start
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_n = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    # at least one element, so the pointer handed to CSPICE is always valid;
+    # gipool_c signals SPICE(BADARRAYSIZE) itself for a room below 1
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_ivals = np.empty(max(c_room, 1), dtype=np.int32, order='C')
+    cdef SpiceInt[::1] c_ivals = p_ivals
+    gipool_c(
+        name,
+        c_start,
+        c_room,
+        &c_n,
+        &c_ivals[0],
+        &c_found
+    )
+    check_for_spice_error()
+    return p_ivals[:c_n], PyBool_FromLong(c_found)
+
 
 # H
 

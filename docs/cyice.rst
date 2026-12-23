@@ -222,7 +222,16 @@ The second phase will then add the following functions:
    * termpt
    * twopi
    * tyear
-   * xfmsta  
+   * xfmsta
+
+The third phase will add functions from the NAIF "Most Used CSPICE APIs" list that are not yet wrapped:
+
+   * bodc2n
+   * bodn2c
+   * bodvrd
+   * gcpool
+   * gdpool
+   * gipool
 
 
 Benchmarks
