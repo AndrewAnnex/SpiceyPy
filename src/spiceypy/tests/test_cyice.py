@@ -1126,21 +1126,10 @@ def test_surface_srflen_too_short(call, load_surface_names):
     assert not spice.failed()
 
 
-def _lonlat_grid():
-    lon, lat = np.meshgrid(np.linspace(-3.0, 3.0, 4), np.linspace(-1.2, 1.2, 3))
-    return np.column_stack([lon.ravel(), lat.ravel()])
-
-
 def _rays(n=8):
     lons = np.linspace(0.0, 6.0, n)
     vtx = np.array([spice.latrec(1.0e4, lon, 0.1) for lon in lons])
     return vtx, -vtx
-
-
-def _readonly(a):
-    a = np.array(a)
-    a.flags.writeable = False
-    return a
 
 
 @pytest.mark.parametrize(
@@ -1150,11 +1139,13 @@ def _readonly(a):
         pytest.param(lambda a: a.tolist(), id="list"),
         pytest.param(lambda a: np.asfortranarray(a), id="fortran"),
         pytest.param(lambda a: np.repeat(a, 2, axis=0)[::2], id="strided"),
-        pytest.param(_readonly, id="readonly"),
+        # broadcast_to with the same shape gives a read-only view
+        pytest.param(lambda a: np.broadcast_to(a, a.shape), id="readonly"),
     ],
 )
 def test_dsk_point_functions_accept_array_forms(form, load_phobos_dsk):
-    lonlat = _lonlat_grid()
+    lon, lat = np.meshgrid(np.linspace(-3.0, 3.0, 4), np.linspace(-1.2, 1.2, 3))
+    lonlat = np.column_stack([lon.ravel(), lat.ravel()])
     pts = cyice.latsrf("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", form(lonlat))
     npt.assert_array_equal(pts, spice.latsrf("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", lonlat))
     nrm = cyice.srfnrm("DSK/UNPRIORITIZED", "PHOBOS", 0.0, "IAU_PHOBOS", form(pts))
@@ -1214,11 +1205,6 @@ def test_srfnrm_point_off_surface(load_phobos_dsk):
     assert not spice.failed()
 
 
-def _phobos_surface_id():
-    handle = spice.kdata(0, "DSK")[3]
-    return spice.dskgd(handle, spice.dlabfs(handle)).surfce
-
-
 @pytest.mark.parametrize(
     "make_srflst",
     [
@@ -1229,7 +1215,8 @@ def _phobos_surface_id():
     ],
 )
 def test_dskxv_surface_lists(make_srflst, load_phobos_dsk):
-    srflst = make_srflst(_phobos_surface_id())
+    handle = spice.kdata(0, "DSK")[3]
+    srflst = make_srflst(spice.dskgd(handle, spice.dlabfs(handle)).surfce)
     vtx, dirs = _rays()
     xpt, found = cyice.dskxv(False, "PHOBOS", srflst, 0.0, "IAU_PHOBOS", vtx, dirs)
     e_xpt, e_found = spice.dskxv(False, "PHOBOS", list(srflst), 0.0, "IAU_PHOBOS", vtx, dirs)
