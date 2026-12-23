@@ -767,3 +767,108 @@ def test_gcpool_returns_string_array():
     assert isinstance(cvals, np.ndarray)
     assert cvals.dtype.kind == "U"
     npt.assert_array_equal(cvals, spice.gcpool("PC_TEST", 0, 5))
+
+
+# string _v conversions: inputs are copied into a C char buffer and outputs
+# filled from one, without per-element Python objects; every array form a
+# user might pass must give the same result as looping the _s function
+
+string_input_funcs = [
+    pytest.param(cyice.str2et_v, cyice.str2et_s, ["2004 DEC 01 15:04:11", "Jan 1, 2000 12:00"], id="str2et_v"),
+    pytest.param(cyice.utc2et_v, cyice.utc2et_s, ["2004 DEC 01 15:04:11", "Jan 1, 2000 12:00"], id="utc2et_v"),
+    pytest.param(lambda a: cyice.scencd_v(-32, a), lambda s: cyice.scencd_s(-32, s), ["2/20538:39:768", "2/20538:41:768"], id="scencd_v"),
+    pytest.param(lambda a: cyice.scs2e_v(-32, a), lambda s: cyice.scs2e_s(-32, s), ["2/20538:39:768", "2/20538:41:768"], id="scs2e_v"),
+    pytest.param(cyice.bodn2c_v, cyice.bodn2c_s, ["SOLAR SYSTEM BARYCENTER", "MARS"], id="bodn2c_v"),
+]
+
+string_array_ctors = [
+    pytest.param(lambda v: np.array(v), id="U"),
+    pytest.param(lambda v: np.array(v, dtype=f">U{max(map(len, v))}"), id="U-byteswapped"),
+    pytest.param(lambda v: np.array([s.encode("ascii") for s in v]), id="S"),
+    pytest.param(lambda v: np.array(v, dtype=object), id="object-str"),
+    pytest.param(lambda v: np.array([v[0], v[1].encode("ascii")], dtype=object), id="object-mixed"),
+    pytest.param(lambda v: np.array(v[::-1])[::-1], id="U-reversed"),
+    pytest.param(lambda v: np.repeat(np.array(v)[:, None], 2, axis=1)[:, 0], id="U-strided"),
+    pytest.param(lambda v: np.array([s + "   " for s in v]), id="U-trailing-spaces"),
+]
+
+
+@pytest.mark.parametrize("ctor", string_array_ctors)
+@pytest.mark.parametrize("vfunc, sfunc, values", string_input_funcs)
+def test_string_input_v_array_forms(vfunc, sfunc, values, ctor, load_voyager_kernels):
+    result = vfunc(ctor(values))
+    npt.assert_array_equal(result, [sfunc(v) for v in values])
+
+
+@pytest.mark.parametrize("vfunc, sfunc, values", string_input_funcs)
+def test_string_input_v_empty(vfunc, sfunc, values, load_voyager_kernels):
+    assert vfunc(np.array([], dtype=str)).shape == (0,)
+
+
+@pytest.mark.parametrize(
+    "arr",
+    [
+        pytest.param(np.array(["2004 DEC 01", "2004 D\u00c9C 01"]), id="U"),
+        pytest.param(np.array(["2004 DEC 01", "2004 D\u00c9C 01"], dtype=object), id="object"),
+    ],
+)
+def test_string_input_v_rejects_non_ascii(arr, load_core_kernels):
+    with pytest.raises(UnicodeEncodeError):
+        cyice.str2et_v(arr)
+    assert not spice.failed()
+
+
+@pytest.mark.parametrize(
+    "arr",
+    [
+        pytest.param(np.array([1.0, 2.0]), id="float"),
+        pytest.param(np.array(["2004 DEC 01", 5], dtype=object), id="object-int"),
+    ],
+)
+def test_string_input_v_rejects_non_strings(arr, load_core_kernels):
+    with pytest.raises(TypeError):
+        cyice.str2et_v(arr)
+
+
+def test_getelm_accepts_object_lines(load_core_kernels):
+    tle = [
+        "1 18123U 87 53  A 87324.61041692 -.00000023  00000-0 -75103-5 0 00675",
+        "2 18123  98.8296 152.0074 0014950 168.7820 191.3688 14.12912554 21686",
+    ]
+    expected = cyice.getelm_s(1950, np.array(tle))
+    actual = cyice.getelm_s(1950, np.array(tle, dtype=object))
+    assert actual[0] == expected[0]
+    npt.assert_array_equal(actual[1], expected[1])
+
+
+def test_getelm_rejects_overlong_lines(load_core_kernels):
+    with pytest.raises(ValueError, match="too long"):
+        cyice.getelm_s(1950, np.array(["1" * 80, "2" * 80]))
+
+
+# (vectorized call, scalar call, inputs, output dtype width) for each string
+# output _v function; the output dtype width is part of the API and unchanged
+string_output_funcs = [
+    pytest.param(cyice.etcal_v, cyice.etcal_s, [0.0, -1e11], 64, id="etcal_v"),
+    pytest.param(lambda e: cyice.et2utc_v(e, "C", 3), lambda e: cyice.et2utc_s(e, "C", 3), [0.0, 1e8], 64, id="et2utc_v"),
+    pytest.param(lambda e: cyice.timout_v(e, "YYYY Mon DD HR:MN:SC.### ::RND"), lambda e: cyice.timout_s(e, "YYYY Mon DD HR:MN:SC.### ::RND"), [0.0, 1e8], 64, id="timout_v"),
+    pytest.param(lambda e: cyice.sce2s_v(-32, e), lambda e: cyice.sce2s_s(-32, e), [-6.5e8, -6.4e8], 256, id="sce2s_v"),
+    pytest.param(lambda c: cyice.scdecd_v(-32, c), lambda c: cyice.scdecd_s(-32, c), [985327950.0, 985327960.0], 256, id="scdecd_v"),
+    pytest.param(cyice.bodc2n_v, cyice.bodc2n_s, [0, 399], 256, id="bodc2n_v"),
+]
+
+
+@pytest.mark.parametrize("vfunc, sfunc, values, width", string_output_funcs)
+def test_string_output_v_matches_scalar(vfunc, sfunc, values, width, load_voyager_kernels):
+    result = vfunc(np.array(values))
+    assert result.dtype == np.dtype(("U", width))
+    npt.assert_array_equal(result, [sfunc(v) for v in values])
+
+
+def test_et2lst_v_string_outputs_match_scalar(load_core_kernels):
+    ets = np.array([cyice.str2et("2004 may 17 16:30:00"), cyice.str2et("2004 may 17 04:30:00")])
+    lon = 281.49521300000004 * spice.rpd()
+    *_, times, ampms = cyice.et2lst_v(ets, 399, lon, "planetocentric")
+    assert times.dtype == ampms.dtype == np.dtype(("U", 64))
+    for et, time, ampm in zip(ets, times, ampms):
+        assert (time, ampm) == cyice.et2lst_s(et, 399, lon, "planetocentric")[3:]
