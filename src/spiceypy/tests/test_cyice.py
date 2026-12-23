@@ -18,10 +18,14 @@ import pytest
 import spiceypy as spice
 from spiceypy import cyice
 from spiceypy.utils.exceptions import (
+    NotFoundError,
+    SpiceARRAYTOOSMALL,
+    SpiceBADARRAYSIZE,
     SpiceEMPTYSTRING,
     SpiceIDCODENOTFOUND,
     SpiceKERNELVARNOTFOUND,
     SpiceORBITDECAY,
+    SpiceSTRINGTOOSHORT,
     SpiceVALUEOUTOFRANGE,
 )
 from spiceypy.tests.gettestkernels import (
@@ -255,6 +259,7 @@ string_v_calls = [
     pytest.param(lambda arr: cyice.utc2et_v(arr), id="utc2et_v"),
     pytest.param(lambda arr: cyice.scencd_v(-32, arr), id="scencd_v"),
     pytest.param(lambda arr: cyice.scs2e_v(-32, arr), id="scs2e_v"),
+    pytest.param(lambda arr: cyice.bodn2c_v(arr), id="bodn2c_v"),
 ]
 
 
@@ -626,3 +631,139 @@ def test_getmsg_unwritten_output_is_empty(option):
     # getmsg_c signals an error and leaves msg untouched for these options;
     # the reset is left to the autouse clear_kernel_pool_and_reset fixture
     assert cyice.getmsg(option, 100) == ""
+
+
+# body name/ID mapping and kernel pool fetches
+
+
+@pytest.mark.parametrize("ctor", string_scalar_ctors)
+def test_bodn2c_scalar_dispatch(ctor, load_core_kernels):
+    code = cyice.bodn2c(ctor("EARTH"))
+    assert isinstance(code, int)
+    assert code == 399
+
+
+@pytest.mark.parametrize(
+    "ctor",
+    [
+        pytest.param(int, id="py_int"),
+        pytest.param(np.int32, id="np_int32"),
+        pytest.param(np.int64, id="np_int64"),
+        pytest.param(lambda x: np.array(x, dtype=np.int64), id="ndarray_0d_i8"),
+    ],
+)
+def test_bodc2n_scalar_dispatch(ctor, load_core_kernels):
+    name = cyice.bodc2n(ctor(399))
+    assert isinstance(name, str)
+    assert name == "EARTH"
+
+
+@pytest.mark.parametrize(
+    "ctor",
+    [
+        pytest.param(lambda a: np.asarray(a, dtype=np.int32), id="int32"),
+        pytest.param(lambda a: np.asarray(a, dtype=np.int64), id="int64"),
+        pytest.param(list, id="int-list"),
+        pytest.param(lambda a: np.repeat(np.asarray(a)[:, None], 2, axis=1)[:, 0], id="strided"),
+    ],
+)
+def test_bodc2n_v_accepts_int_array_likes(ctor, load_core_kernels):
+    npt.assert_array_equal(cyice.bodc2n_v(ctor([399, 499])), ["EARTH", "MARS"])
+
+
+not_found_calls = [
+    pytest.param(lambda: cyice.bodn2c_s("NOTABODY"), id="bodn2c_s"),
+    pytest.param(lambda: cyice.bodn2c(np.array(["EARTH", "NOTABODY"])), id="bodn2c_v"),
+    pytest.param(lambda: cyice.bodc2n_s(-999999), id="bodc2n_s"),
+    pytest.param(lambda: cyice.bodc2n(np.array([399, -999999])), id="bodc2n_v"),
+    pytest.param(lambda: cyice.gcpool("NOT_IN_POOL", 0, 1), id="gcpool"),
+    pytest.param(lambda: cyice.gdpool("NOT_IN_POOL", 0, 1), id="gdpool"),
+    pytest.param(lambda: cyice.gipool("NOT_IN_POOL", 0, 1), id="gipool"),
+]
+
+
+@pytest.mark.parametrize("call", not_found_calls)
+def test_not_found_raises(call, load_core_kernels):
+    with pytest.raises(NotFoundError):
+        call()
+    assert not spice.failed()
+
+
+def test_bod_and_pool_found_flags(load_core_kernels, monkeypatch):
+    # found flags are written by CSPICE as 4 byte SpiceBooleans; the _v
+    # functions must size their buffers for that and hand them back as uint8
+    monkeypatch.setattr(spice.config, "catch_false_founds", False)
+    codes, found = cyice.bodn2c_v(np.array(["EARTH", "NOTABODY", "MARS"]))
+    assert found.dtype == np.uint8
+    npt.assert_array_equal(found, [1, 0, 1])
+    assert (codes[0], codes[2]) == (399, 499)
+    names, found = cyice.bodc2n_v(np.array([399, -999999, 499]))
+    assert found.dtype == np.uint8
+    npt.assert_array_equal(found, [1, 0, 1])
+    npt.assert_array_equal(names, ["EARTH", "", "MARS"])
+    assert cyice.bodn2c_s("NOTABODY")[1] is False
+    assert cyice.bodc2n_s(-999999) == ("", False)
+    values, found = cyice.gdpool("NOT_IN_POOL", 0, 5)
+    assert found is False
+    assert values.shape == (0,)
+    cvals, found = cyice.gcpool("NOT_IN_POOL", 0, 5)
+    assert found is False
+    assert cvals.shape == (0,)
+
+
+# size arguments CSPICE rejects: the output buffers still get at least one
+# element, so CSPICE signals its own error instead of being handed a pointer
+# to an empty or negative-sized allocation
+
+size_error_calls = [
+    pytest.param(lambda: cyice.gdpool("PD_TEST", 0, 0), SpiceBADARRAYSIZE, id="gdpool-room"),
+    pytest.param(lambda: cyice.gipool("PI_TEST", 0, -1), SpiceBADARRAYSIZE, id="gipool-room"),
+    pytest.param(lambda: cyice.gcpool("PC_TEST", 0, 0), SpiceBADARRAYSIZE, id="gcpool-room"),
+    pytest.param(lambda: cyice.gcpool("PC_TEST", 0, 5, 1), SpiceSTRINGTOOSHORT, id="gcpool-lenout"),
+    pytest.param(lambda: cyice.bodc2n_s(399, 1), SpiceSTRINGTOOSHORT, id="bodc2n_s-lenout"),
+    pytest.param(lambda: cyice.bodc2n_v(np.array([399]), 0), SpiceSTRINGTOOSHORT, id="bodc2n_v-lenout"),
+    pytest.param(lambda: cyice.bodvrd("EARTH", "RADII", 2), SpiceARRAYTOOSMALL, id="bodvrd-maxn"),
+    pytest.param(lambda: cyice.bodvrd("EARTH", "RADII", 0), SpiceARRAYTOOSMALL, id="bodvrd-maxn0"),
+]
+
+
+@pytest.mark.parametrize("call, error", size_error_calls)
+def test_size_arguments_signal_spice_errors(call, error, load_core_kernels):
+    spice.pdpool("PD_TEST", [1.0, 2.0])
+    spice.pipool("PI_TEST", [1, 2])
+    spice.pcpool("PC_TEST", ["a", "b"])
+    with pytest.raises(error):
+        call()
+    assert not spice.failed()
+
+
+def test_bodvrd_values_trimmed_to_dim(load_core_kernels):
+    # unlike the ctypes version, which returns all maxn slots, only the dim
+    # values CSPICE wrote are returned
+    dim, values = cyice.bodvrd("EARTH", "RADII", 10)
+    assert dim == 3
+    npt.assert_array_equal(values, spice.bodvrd("EARTH", "RADII", 3)[1])
+
+
+def test_pool_start_past_end_returns_empty():
+    spice.pdpool("PD_TEST", [1.0, 2.0])
+    spice.pcpool("PC_TEST", ["a", "b"])
+    assert cyice.gdpool("PD_TEST", 5, 5).shape == (0,)
+    assert cyice.gcpool("PC_TEST", 5, 5).shape == (0,)
+
+
+def test_output_strings_truncated_to_lenout(load_core_kernels):
+    assert cyice.bodc2n_s(0, 4) == "SOL"
+    npt.assert_array_equal(cyice.bodc2n_v(np.array([399, 0]), 3), ["EA", "SO"])
+    spice.pcpool("PC_TEST", ["abcdef"])
+    npt.assert_array_equal(cyice.gcpool("PC_TEST", 0, 1, 4), ["abc"])
+
+
+def test_gcpool_returns_string_array():
+    # like the other cyice string outputs, a NumPy unicode array rather than
+    # the list the ctypes version returns
+    spice.pcpool("PC_TEST", ["a", "bb", "ccc  "])
+    cvals = cyice.gcpool("PC_TEST", 0, 5)
+    assert isinstance(cvals, np.ndarray)
+    assert cvals.dtype.kind == "U"
+    npt.assert_array_equal(cvals, spice.gcpool("PC_TEST", 0, 5))

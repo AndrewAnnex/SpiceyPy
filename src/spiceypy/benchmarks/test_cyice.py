@@ -199,6 +199,60 @@ def test_b1950(function, grouped_benchmark):
     assert function() == 2433282.42345905
 
 
+@pytest.mark.parametrize(
+    "function", [cyice.bodc2n_s, cyice.bodc2n, spice.bodc2n], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["bodc2n"], indirect=True)
+def test_bodc2n(function, grouped_benchmark, load_core_kernels):
+    res = grouped_benchmark(function, 399)
+    assert res == "EARTH"
+    assert function(0) == "SOLAR SYSTEM BARYCENTER"
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.bodc2n_v, cyice.bodc2n], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["bodc2n_v"], indirect=True)
+def test_bodc2n_v(function, grouped_benchmark, load_core_kernels):
+    codes = np.tile(np.array([399, 0, 10, 499], dtype=np.int32), 25)
+    res = grouped_benchmark(function, codes)
+    assert isinstance(res, np.ndarray)
+    assert res.shape == (100,)
+    npt.assert_array_equal(res[:4], ["EARTH", "SOLAR SYSTEM BARYCENTER", "SUN", "MARS"])
+    npt.assert_array_equal(res, [spice.bodc2n(int(c)) for c in codes])
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.bodn2c_s, cyice.bodn2c, spice.bodn2c], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["bodn2c"], indirect=True)
+def test_bodn2c(function, grouped_benchmark, load_core_kernels):
+    res = grouped_benchmark(function, "EARTH")
+    assert res == 399
+    assert function("solar system barycenter") == 0
+
+
+@pytest.mark.parametrize(
+    "function", [cyice.bodn2c_v, cyice.bodn2c], ids=get_module_name
+)
+@pytest.mark.parametrize("grouped_benchmark", ["bodn2c_v"], indirect=True)
+def test_bodn2c_v(function, grouped_benchmark, load_core_kernels):
+    names = np.tile(np.array(["EARTH", "SOLAR SYSTEM BARYCENTER", "SUN", "MARS"]), 25)
+    res = grouped_benchmark(function, names)
+    assert isinstance(res, np.ndarray)
+    assert res.shape == (100,)
+    npt.assert_array_equal(res[:4], [399, 0, 10, 499])
+
+
+@pytest.mark.parametrize("function", [cyice.bodvrd, spice.bodvrd], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["bodvrd"], indirect=True)
+def test_bodvrd(function, grouped_benchmark, load_core_kernels):
+    dim, values = grouped_benchmark(function, "EARTH", "RADII", 3)
+    assert dim == 3
+    assert isinstance(values, np.ndarray)
+    npt.assert_array_almost_equal(values, [6378.140, 6378.140, 6356.755], decimal=1)
+
+
 # C
 
 
@@ -723,6 +777,27 @@ def test_furnsh(function, grouped_benchmark):
 # G
 
 
+@pytest.mark.parametrize("function", [cyice.gcpool, spice.gcpool], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gcpool"], indirect=True)
+def test_gcpool(function, grouped_benchmark):
+    data = [f"{c}{i}" for i, c in enumerate("abcdefghijklmnopqrstuvwxyz")]
+    spice.pcpool("pcpool_test", data)
+    res = grouped_benchmark(function, "pcpool_test", 0, 30)
+    npt.assert_array_equal(res, data)
+    npt.assert_array_equal(function("pcpool_test", 24, 30), data[24:])
+
+
+@pytest.mark.parametrize("function", [cyice.gdpool, spice.gdpool], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gdpool"], indirect=True)
+def test_gdpool(function, grouped_benchmark):
+    data = np.arange(0.0, 10.0)
+    spice.pdpool("pdpool_array", data)
+    res = grouped_benchmark(function, "pdpool_array", 0, 30)
+    assert isinstance(res, np.ndarray)
+    npt.assert_array_equal(res, data)
+    npt.assert_array_equal(function("pdpool_array", 8, 30), data[8:])
+
+
 @pytest.mark.parametrize(
     "function", [cyice.georec_s, cyice.georec, spice.georec], ids=get_module_name
 )
@@ -798,6 +873,17 @@ def test_getmsg(function, grouped_benchmark):
     spice.sigerr("test error")
     grouped_benchmark(function, "SHORT", 200)
     cyice.reset()
+
+
+@pytest.mark.parametrize("function", [cyice.gipool, spice.gipool], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gipool"], indirect=True)
+def test_gipool(function, grouped_benchmark):
+    data = np.arange(0, 10)
+    spice.pipool("pipool_array", data)
+    res = grouped_benchmark(function, "pipool_array", 0, 50)
+    assert isinstance(res, np.ndarray)
+    npt.assert_array_equal(res, data)
+    npt.assert_array_equal(function("pipool_array", 8, 50), data[8:])
 
 
 # H
