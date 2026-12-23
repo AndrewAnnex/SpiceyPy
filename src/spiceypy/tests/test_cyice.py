@@ -21,6 +21,7 @@ from spiceypy.utils.exceptions import (
     NotFoundError,
     SpiceARRAYTOOSMALL,
     SpiceBADARRAYSIZE,
+    SpiceBOUNDARYTOOBIG,
     SpiceEMPTYSTRING,
     SpiceIDCODENOTFOUND,
     SpiceKERNELVARNOTFOUND,
@@ -260,6 +261,7 @@ string_v_calls = [
     pytest.param(lambda arr: cyice.scencd_v(-32, arr), id="scencd_v"),
     pytest.param(lambda arr: cyice.scs2e_v(-32, arr), id="scs2e_v"),
     pytest.param(lambda arr: cyice.bodn2c_v(arr), id="bodn2c_v"),
+    pytest.param(lambda arr: cyice.cnmfrm_v(arr), id="cnmfrm_v"),
 ]
 
 
@@ -584,6 +586,7 @@ array_like_calls = [
     pytest.param(lambda ctor: cyice.cyllat_v(ctor([1, 2]), ctor([0, 1]), ctor([3, 4])), id="cyllat_v"),
     pytest.param(lambda ctor: cyice.etcal(ctor([0, 3600])), id="etcal"),
     pytest.param(lambda ctor: cyice.spkpos_v("MOON", ctor([0, 3600]), "J2000", "NONE", "EARTH"), id="spkpos_v"),
+    pytest.param(lambda ctor: cyice.pxfrm2("IAU_EARTH", "J2000", ctor([0, 3600]), ctor([60, 7200])), id="pxfrm2"),
 ]
 
 
@@ -872,3 +875,167 @@ def test_et2lst_v_string_outputs_match_scalar(load_core_kernels):
     assert times.dtype == ampms.dtype == np.dtype(("U", 64))
     for et, time, ampm in zip(ets, times, ampms):
         assert (time, ampm) == cyice.et2lst_s(et, 399, lon, "planetocentric")[3:]
+
+
+# frames and instrument parameters
+
+
+@pytest.mark.parametrize("ctor", numeric_scalar_ctors)
+def test_pxfrm2_scalar_dispatch(ctor, load_core_kernels):
+    rot = cyice.pxfrm2("IAU_EARTH", "J2000", ctor(0.0), ctor(3600.0))
+    assert rot.shape == (3, 3)
+    npt.assert_array_equal(rot, cyice.pxfrm2_s("IAU_EARTH", "J2000", 0.0, 3600.0))
+
+
+def test_pxfrm2_v_requires_matching_lengths(load_core_kernels):
+    with pytest.raises(ValueError, match="lengths must match"):
+        cyice.pxfrm2_v("IAU_EARTH", "J2000", np.zeros(3), np.zeros(2))
+
+
+def test_pxfrm2_v_accepts_readonly_inputs(load_core_kernels):
+    ets = np.array([0.0, 3600.0])
+    ro = ets.copy()
+    ro.flags.writeable = False
+    npt.assert_array_equal(
+        cyice.pxfrm2_v("IAU_EARTH", "J2000", ro, ro + 60.0),
+        cyice.pxfrm2_v("IAU_EARTH", "J2000", ets, ets + 60.0),
+    )
+
+
+@pytest.mark.parametrize("ctor", string_scalar_ctors)
+def test_cnmfrm_scalar_dispatch(ctor, load_core_kernels):
+    assert cyice.cnmfrm(ctor("IO")) == (10023, "IAU_IO")
+
+
+@pytest.mark.parametrize(
+    "ctor",
+    [
+        pytest.param(int, id="py_int"),
+        pytest.param(np.int64, id="np_int64"),
+        pytest.param(lambda x: np.array(x, dtype=np.int64), id="ndarray_0d_i8"),
+    ],
+)
+def test_cidfrm_scalar_dispatch(ctor, load_core_kernels):
+    assert cyice.cidfrm(ctor(501)) == (10023, "IAU_IO")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda: cyice.cidfrm_s(-999999), id="cidfrm_s"),
+        pytest.param(lambda: cyice.cidfrm(np.array([501, -999999])), id="cidfrm_v"),
+        pytest.param(lambda: cyice.cnmfrm_s("NOTABODY"), id="cnmfrm_s"),
+        pytest.param(lambda: cyice.cnmfrm(np.array(["IO", "NOTABODY"])), id="cnmfrm_v"),
+    ],
+)
+def test_frame_lookup_not_found_raises(call, load_core_kernels):
+    with pytest.raises(NotFoundError):
+        call()
+    assert not spice.failed()
+
+
+def test_frame_lookup_found_flags(load_core_kernels, monkeypatch):
+    monkeypatch.setattr(spice.config, "catch_false_founds", False)
+    frcodes, frnames, found = cyice.cidfrm_v(np.array([501, -999999, 399]))
+    assert found.dtype == np.uint8
+    npt.assert_array_equal(found, [1, 0, 1])
+    npt.assert_array_equal(frcodes, [10023, 0, 10013])
+    npt.assert_array_equal(frnames, ["IAU_IO", "", "IAU_EARTH"])
+    frcodes, frnames, found = cyice.cnmfrm_v(np.array(["IO", "NOTABODY", "EARTH"]))
+    npt.assert_array_equal(found, [1, 0, 1])
+    npt.assert_array_equal(frcodes, [10023, 0, 10013])
+    # cnmfrm_c leaves its IAU_<name> guess in frname when the lookup fails,
+    # so a not-found name is whatever CSPICE (and the ctypes wrapper) gives
+    npt.assert_array_equal(frnames, ["IAU_IO", spice.cnmfrm("NOTABODY")[1], "IAU_EARTH"])
+    assert cyice.cidfrm_s(-999999) == spice.cidfrm(-999999) == (0, "", False)
+    assert cyice.cnmfrm_s("NOTABODY") == spice.cnmfrm("NOTABODY")
+
+
+def test_bodfnd_empty_item_raises(load_core_kernels):
+    with pytest.raises(SpiceEMPTYSTRING):
+        cyice.bodfnd(599, "")
+    assert not spice.failed()
+
+
+# instrument kernels for getfov/getfvn: -999004 lists its boundary corners,
+# -999005 uses the ANGLES specification, where getfov computes four vectors
+# itself and must check room before writing them
+FOV_IK = """\\begindata
+INS-999004_FOV_SHAPE            = 'POLYGON'
+INS-999004_FOV_FRAME            = 'SC999_INST004'
+INS-999004_BORESIGHT            = (  0.0,  1.0,  0.0 )
+INS-999004_FOV_BOUNDARY_CORNERS = (  0.0,  0.8,  0.5,
+                                     0.4,  0.8, -0.2,
+                                    -0.4,  0.8, -0.2 )
+INS-999005_FOV_SHAPE            = 'RECTANGLE'
+INS-999005_FOV_FRAME            = 'SC999_INST005'
+INS-999005_BORESIGHT            = (  0.0,  0.0,  1.0 )
+INS-999005_FOV_CLASS_SPEC       = 'ANGLES'
+INS-999005_FOV_REF_VECTOR       = (  1.0,  0.0,  0.0 )
+INS-999005_FOV_REF_ANGLE        = (  1.0 )
+INS-999005_FOV_CROSS_ANGLE      = (  2.0 )
+INS-999005_FOV_ANGLE_UNITS      = 'DEGREES'
+NAIF_BODY_CODE                 += ( -999004, -999005 )
+NAIF_BODY_NAME                 += ( 'SC999_INST004', 'SC999_INST005' )
+\\begintext
+"""
+
+
+@pytest.fixture
+def load_fov_ik(tmp_path):
+    kernel = tmp_path / "fov_test.ti"
+    kernel.write_text(FOV_IK)
+    spice.furnsh(str(kernel))
+    yield
+    spice.unload(str(kernel))
+
+
+@pytest.mark.parametrize("instid, n", [(-999004, 3), (-999005, 4)])
+def test_getfov_matches_ctypes(instid, n, load_fov_ik):
+    for room in (n, n + 10):
+        shape, frame, bsight, count, bounds = cyice.getfov(instid, room)
+        e_shape, e_frame, e_bsight, e_count, e_bounds = spice.getfov(instid, room)
+        assert (shape, frame, count) == (e_shape, e_frame, e_count) == (shape, frame, n)
+        npt.assert_array_equal(bsight, e_bsight)
+        assert bounds.shape == (n, 3)
+        npt.assert_array_equal(bounds, e_bounds)
+    name = f"SC999_INST00{-instid - 999000}"
+    npt.assert_array_equal(cyice.getfvn(name, n)[4], cyice.getfov(instid, n)[4])
+
+
+# room and string lengths CSPICE rejects: outputs still get at least one
+# element, and CSPICE signals before writing more than room vectors
+
+fov_size_error_calls = [
+    pytest.param(lambda: cyice.getfov(-999004, 2), SpiceBOUNDARYTOOBIG, id="corners-room-short"),
+    pytest.param(lambda: cyice.getfov(-999005, 3), SpiceBOUNDARYTOOBIG, id="angles-room-short"),
+    pytest.param(lambda: cyice.getfov(-999005, 0), SpiceBOUNDARYTOOBIG, id="angles-room-0"),
+    pytest.param(lambda: cyice.getfov(-999004, -1), SpiceBOUNDARYTOOBIG, id="corners-room-negative"),
+    pytest.param(lambda: cyice.getfov(-999004, 4, 1), SpiceSTRINGTOOSHORT, id="shapelen"),
+    pytest.param(lambda: cyice.getfvn("SC999_INST004", 4, 32, 0), SpiceSTRINGTOOSHORT, id="getfvn-framelen"),
+    pytest.param(lambda: cyice.cidfrm_s(501, 1), SpiceSTRINGTOOSHORT, id="cidfrm_s-lenout"),
+    pytest.param(lambda: cyice.cidfrm_v(np.array([501]), 0), SpiceSTRINGTOOSHORT, id="cidfrm_v-lenout"),
+    pytest.param(lambda: cyice.cnmfrm_s("IO", 1), SpiceSTRINGTOOSHORT, id="cnmfrm_s-lenout"),
+    pytest.param(lambda: cyice.cnmfrm_v(np.array(["IO"]), -3), SpiceSTRINGTOOSHORT, id="cnmfrm_v-lenout"),
+]
+
+
+@pytest.mark.parametrize("call, error", fov_size_error_calls)
+def test_fov_and_frame_size_errors(call, error, load_core_kernels, load_fov_ik):
+    with pytest.raises(error):
+        call()
+    assert not spice.failed()
+
+
+def test_frame_names_truncated_to_lenout(load_core_kernels, monkeypatch):
+    assert cyice.cidfrm_s(501, 4) == spice.cidfrm(501, 4) == (10023, "IAU")
+    frcodes, frnames = cyice.cidfrm_v(np.array([501, 399]), 5)
+    npt.assert_array_equal(frnames, ["IAU_", "IAU_"])
+    # cnmfrm_c looks up its IAU_<name> guess in the frname buffer itself, so
+    # a short lenout truncates the guess and the lookup fails, as in ctypes
+    monkeypatch.setattr(spice.config, "catch_false_founds", False)
+    expected = spice.cnmfrm("IO", 5)
+    assert expected[2] is False
+    assert cyice.cnmfrm_s("IO", 5) == expected
+    frcodes, frnames, found = cyice.cnmfrm_v(np.array(["IO"]), 5)
+    assert (frcodes[0], frnames[0], bool(found[0])) == expected

@@ -832,6 +832,29 @@ def bodc2n(
         return bodc2n_v(code, lenout)
 
 
+def bodfnd(
+    int body,
+    const char* item
+    ) -> bool:
+    """
+    Determine whether values exist for some item for any body
+    in the kernel pool.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/bodfnd_c.html
+
+    :param body: ID code of body.
+    :param item: Item to find ("RADII", "NUT_AMP_RA", etc.).
+    :return: True if the item is in the kernel pool, and is False if it is not.
+    """
+    cdef SpiceInt c_body = body
+    cdef SpiceBoolean c_found = bodfnd_c(
+        c_body,
+        item
+    )
+    check_for_spice_error()
+    return PyBool_FromLong(c_found)
+
+
 @cyice_found_exception_thrower
 def bodn2c_s(
     const char* name
@@ -961,6 +984,120 @@ def bodvrd(
 
 
 # C
+
+
+@cyice_found_exception_thrower
+def cidfrm_s(
+    int cent,
+    int lenout = _default_len_out
+    ) -> tuple[int, str, bool] | tuple[int, str]:
+    """
+    Scalar version of :py:meth:`~spiceypy.cyice.cyice.cidfrm`
+
+    Retrieve frame ID code and name to associate with a frame center.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/cidfrm_c.html
+
+    :param cent: An object to associate a frame with.
+    :param lenout: Available space in output string frname.
+    :return:
+            Frame ID code,
+            Name to associate with a frame center,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_cent = cent
+    cdef SpiceInt c_lenout = lenout
+    cdef SpiceInt c_frcode = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    # zero-filled and at least one byte, so the buffer is a valid, terminated
+    # string even when cidfrm_c signals SPICE(STRINGTOOSHORT) for a lenout
+    # below 2 and leaves it unwritten
+    cdef char* c_frname = <char*> calloc(max(c_lenout, 1), sizeof(char))
+    if c_frname == NULL:
+        raise MemoryError("Unable to allocate memory for frame name string in cidfrm.")
+    try:
+        cidfrm_c(
+            c_cent,
+            c_lenout,
+            &c_frcode,
+            c_frname,
+            &c_found
+        )
+        check_for_spice_error()
+        p_frname = PyUnicode_DecodeUTF8(c_frname, strlen(c_frname), "replace")
+        return c_frcode, p_frname, PyBool_FromLong(c_found)
+    finally:
+        free(c_frname)
+
+
+@boundscheck(False)
+@wraparound(False)
+@cyice_found_exception_thrower
+def cidfrm_v(
+    cents: Int_N,
+    int lenout = _default_len_out
+    ) -> tuple[Int_N, String_N, Found_N] | tuple[Int_N, String_N]:
+    """
+    Vectorized version of :py:meth:`~spiceypy.cyice.cyice.cidfrm`
+
+    Retrieve frame ID codes and names to associate with frame centers.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/cidfrm_c.html
+
+    :param cents: Objects to associate frames with.
+    :param lenout: Available space in each output frame name.
+    :return:
+            Frame ID codes,
+            Names to associate with the frame centers,
+            Found flags (possibly)
+    """
+    cdef const SpiceInt[::1] c_cents = np.asarray(cents).astype(np.int32, order='C', casting='same_kind', copy=False)
+    cdef Py_ssize_t i, n = c_cents.shape[0]
+    cdef SpiceInt c_lenout = lenout
+    # each row holds at least one byte so every row pointer stays in bounds,
+    # even when cidfrm_c signals SPICE(STRINGTOOSHORT) for a lenout below 2
+    cdef Py_ssize_t width = max(c_lenout, 1)
+    # initialize output arrays
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_frcodes = np.zeros(n, dtype=np.int32, order='C')
+    cdef SpiceInt[::1] c_frcodes = p_frcodes
+    cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_frnames = np.zeros((n, width), dtype=np.uint8, order='C')
+    cdef char* base = <char*> np.PyArray_DATA(p_frnames)
+    # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
+    cdef np.int32_t[::1] c_found = p_found
+    with nogil:
+        for i in range(n):
+            cidfrm_c(
+                c_cents[i],
+                c_lenout,
+                &c_frcodes[i],
+                base + i*width,
+                <SpiceBoolean *> &c_found[i]
+            )
+    check_for_spice_error()
+    return p_frcodes, _c_string_rows_to_unicode(p_frnames), p_found.astype(np.uint8)
+
+
+def cidfrm(
+    cent: int | Int_N,
+    lenout: int = _default_len_out
+    ) -> tuple[int, str, bool] | tuple[int, str] | tuple[Int_N, String_N, Found_N] | tuple[Int_N, String_N]:
+    """
+    Retrieve frame ID code and name to associate with a frame center.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/cidfrm_c.html
+
+    :param cent: An object (or objects) to associate a frame with.
+    :param lenout: Available space in output string frname.
+    :return:
+            Frame ID code(s),
+            Name(s) to associate with a frame center,
+            Found flag(s) (possibly)
+    """
+    if is_scalar(cent):
+        return cidfrm_s(cent, lenout)
+    else:
+        return cidfrm_v(cent, lenout)
 
 
 @boundscheck(False)
@@ -1236,6 +1373,125 @@ def clight() -> float:
     :return: The function returns the speed of light in vacuum (km/sec).
     """
     return clight_c()
+
+
+@cyice_found_exception_thrower
+def cnmfrm_s(
+    const char* cname,
+    int lenout = _default_len_out
+    ) -> tuple[int, str, bool] | tuple[int, str]:
+    """
+    Scalar version of :py:meth:`~spiceypy.cyice.cyice.cnmfrm`
+
+    Retrieve frame ID code and name to associate with an object.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/cnmfrm_c.html
+
+    :param cname: Name of the object to find a frame for.
+    :param lenout: Maximum length available for frame name.
+    :return:
+            The ID code of the frame associated with cname,
+            The name of the frame with ID frcode,
+            Found flag (possibly)
+    """
+    cdef SpiceInt c_lenout = lenout
+    cdef SpiceInt c_frcode = 0
+    cdef SpiceBoolean c_found = SPICEFALSE
+    # zero-filled and at least one byte, so the buffer is a valid, terminated
+    # string even when cnmfrm_c signals SPICE(STRINGTOOSHORT) for a lenout
+    # below 2 and leaves it unwritten
+    cdef char* c_frname = <char*> calloc(max(c_lenout, 1), sizeof(char))
+    if c_frname == NULL:
+        raise MemoryError("Unable to allocate memory for frame name string in cnmfrm.")
+    try:
+        cnmfrm_c(
+            cname,
+            c_lenout,
+            &c_frcode,
+            c_frname,
+            &c_found
+        )
+        check_for_spice_error()
+        p_frname = PyUnicode_DecodeUTF8(c_frname, strlen(c_frname), "replace")
+        return c_frcode, p_frname, PyBool_FromLong(c_found)
+    finally:
+        free(c_frname)
+
+
+@boundscheck(False)
+@wraparound(False)
+@cyice_found_exception_thrower
+def cnmfrm_v(
+    np.ndarray cnames,
+    int lenout = _default_len_out
+    ) -> tuple[Int_N, String_N, Found_N] | tuple[Int_N, String_N]:
+    """
+    Vectorized version of :py:meth:`~spiceypy.cyice.cyice.cnmfrm`
+
+    Retrieve frame ID codes and names to associate with objects.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/cnmfrm_c.html
+
+    :param cnames: Names of the objects to find frames for.
+    :param lenout: Maximum length available for each frame name.
+    :return:
+            The ID codes of the frames associated with cnames,
+            The names of those frames,
+            Found flags (possibly)
+    """
+    if cnames.ndim != 1:
+        raise ValueError(f'in cnmfrm_v, cnames had ndim {cnames.ndim}, expected a 1-D array of strings')
+    cdef Py_ssize_t i, n = cnames.shape[0]
+    cdef SpiceInt c_lenout = lenout
+    # each row holds at least one byte so every row pointer stays in bounds,
+    # even when cnmfrm_c signals SPICE(STRINGTOOSHORT) for a lenout below 2
+    cdef Py_ssize_t width = max(c_lenout, 1)
+    # one null-terminated row per input string, owned by the buffer
+    cdef np.ndarray c_rows = _c_string_rows(cnames)
+    cdef Py_ssize_t row_len = c_rows.shape[1]
+    cdef const char* c_base = <const char*> np.PyArray_DATA(c_rows)
+    # initialize output arrays
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_frcodes = np.zeros(n, dtype=np.int32, order='C')
+    cdef SpiceInt[::1] c_frcodes = p_frcodes
+    cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_frnames = np.zeros((n, width), dtype=np.uint8, order='C')
+    cdef char* base = <char*> np.PyArray_DATA(p_frnames)
+    # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
+    cdef np.int32_t[::1] c_found = p_found
+    with nogil:
+        for i in range(n):
+            cnmfrm_c(
+                c_base + i*row_len,
+                c_lenout,
+                &c_frcodes[i],
+                base + i*width,
+                <SpiceBoolean *> &c_found[i]
+            )
+    check_for_spice_error()
+    return p_frcodes, _c_string_rows_to_unicode(p_frnames), p_found.astype(np.uint8)
+
+
+def cnmfrm(
+    cname: str | String_N,
+    lenout: int = _default_len_out
+    ) -> tuple[int, str, bool] | tuple[int, str] | tuple[Int_N, String_N, Found_N] | tuple[Int_N, String_N]:
+    """
+    Retrieve frame ID code and name to associate with an object.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/cnmfrm_c.html
+
+    :param cname: Name(s) of the object(s) to find a frame for.
+    :param lenout: Maximum length available for frame name.
+    :return:
+            The ID code(s) of the frame associated with cname,
+            The name(s) of the frame with ID frcode,
+            Found flag(s) (possibly)
+    """
+    s = scalar_string(cname)
+    if s is not None:
+        return cnmfrm_s(s, lenout)
+    else:
+        return cnmfrm_v(cname, lenout)
 
 
 @boundscheck(False)
@@ -2877,6 +3133,127 @@ def getelm(
         return getelm_s(frstyr, lines)
     else:
         return getelm_v(frstyr, lines)
+
+
+def getfov(
+    int instid,
+    int room,
+    int shapelen = _default_len_out,
+    int framelen = _default_len_out
+    ) -> tuple[str, str, Vector, int, Vector_N]:
+    """
+    This routine returns the field-of-view (FOV) parameters for a
+    specified instrument.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/getfov_c.html
+
+    :param instid: NAIF ID of an instrument.
+    :param room: Maximum number of vectors that can be returned.
+    :param shapelen: Space available in the string shape.
+    :param framelen: Space available in the string frame.
+    :return:
+            Instrument FOV shape,
+            Name of the frame in which FOV vectors are defined,
+            Boresight vector,
+            Number of boundary vectors returned,
+            FOV boundary vectors.
+    """
+    cdef SpiceInt c_instid = instid
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_shapelen = shapelen
+    cdef SpiceInt c_framelen = framelen
+    cdef SpiceInt c_n = 0
+    # outputs hold at least one element (and the strings at least one byte),
+    # so every pointer handed to CSPICE is valid; getfov_c signals
+    # SPICE(STRINGTOOSHORT) for a length below 2 without writing, and
+    # SPICE(BOUNDARYTOOBIG) before writing more than room vectors
+    cdef np.ndarray p_shape = np.zeros(max(c_shapelen, 1), dtype=np.uint8)
+    cdef np.ndarray p_frame = np.zeros(max(c_framelen, 1), dtype=np.uint8)
+    cdef char* c_shape = <char*> np.PyArray_DATA(p_shape)
+    cdef char* c_frame = <char*> np.PyArray_DATA(p_frame)
+    cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_bsight = np.empty(3, dtype=np.double, order='C')
+    cdef np.double_t[::1] c_bsight = p_bsight
+    cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_bounds = np.empty((max(c_room, 1), 3), dtype=np.double, order='C')
+    cdef np.double_t[:, ::1] c_bounds = p_bounds
+    getfov_c(
+        c_instid,
+        c_room,
+        c_shapelen,
+        c_framelen,
+        c_shape,
+        c_frame,
+        &c_bsight[0],
+        &c_n,
+        <SpiceDouble (*)[3]> &c_bounds[0, 0]
+    )
+    check_for_spice_error()
+    return (
+        PyUnicode_DecodeUTF8(c_shape, strlen(c_shape), "replace"),
+        PyUnicode_DecodeUTF8(c_frame, strlen(c_frame), "replace"),
+        p_bsight,
+        c_n,
+        p_bounds[:c_n],
+    )
+
+
+def getfvn(
+    const char* inst,
+    int room,
+    int shapelen = _default_len_out,
+    int framelen = _default_len_out
+    ) -> tuple[str, str, Vector, int, Vector_N]:
+    """
+    Return the field-of-view (FOV) parameters for a specified
+    instrument. The instrument is specified by name.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/getfvn_c.html
+
+    :param inst: Name of an instrument.
+    :param room: Maximum number of vectors that can be returned.
+    :param shapelen: Space available in the string shape.
+    :param framelen: Space available in the string frame.
+    :return:
+            Instrument FOV shape,
+            Name of the frame in which FOV vectors are defined,
+            Boresight vector,
+            Number of boundary vectors returned,
+            FOV boundary vectors.
+    """
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_shapelen = shapelen
+    cdef SpiceInt c_framelen = framelen
+    cdef SpiceInt c_n = 0
+    # outputs hold at least one element (and the strings at least one byte),
+    # so every pointer handed to CSPICE is valid; getfvn_c signals
+    # SPICE(STRINGTOOSHORT) for a length below 2 without writing, and
+    # SPICE(BOUNDARYTOOBIG) before writing more than room vectors
+    cdef np.ndarray p_shape = np.zeros(max(c_shapelen, 1), dtype=np.uint8)
+    cdef np.ndarray p_frame = np.zeros(max(c_framelen, 1), dtype=np.uint8)
+    cdef char* c_shape = <char*> np.PyArray_DATA(p_shape)
+    cdef char* c_frame = <char*> np.PyArray_DATA(p_frame)
+    cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_bsight = np.empty(3, dtype=np.double, order='C')
+    cdef np.double_t[::1] c_bsight = p_bsight
+    cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_bounds = np.empty((max(c_room, 1), 3), dtype=np.double, order='C')
+    cdef np.double_t[:, ::1] c_bounds = p_bounds
+    getfvn_c(
+        inst,
+        c_room,
+        c_shapelen,
+        c_framelen,
+        c_shape,
+        c_frame,
+        &c_bsight[0],
+        &c_n,
+        <SpiceDouble (*)[3]> &c_bounds[0, 0]
+    )
+    check_for_spice_error()
+    return (
+        PyUnicode_DecodeUTF8(c_shape, strlen(c_shape), "replace"),
+        PyUnicode_DecodeUTF8(c_frame, strlen(c_frame), "replace"),
+        p_bsight,
+        c_n,
+        p_bounds[:c_n],
+    )
 
 
 cpdef str getmsg(
@@ -4798,6 +5175,109 @@ def pxform(
         return pxform_s(fromstr, tostr, et)
     else:
         return pxform_v(fromstr, tostr, et)
+
+
+@boundscheck(False)
+@wraparound(False)
+def pxfrm2_s(
+    const char* frame_from,
+    const char* frame_to,
+    double etfrom,
+    double etto
+    ) -> Matrix_3:
+    """
+    Scalar version of :py:meth:`~spiceypy.cyice.cyice.pxfrm2`
+
+    Return the 3x3 matrix that transforms position vectors from one
+    specified frame at a specified epoch to another specified
+    frame at another specified epoch.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/pxfrm2_c.html
+
+    :param frame_from: Name of the frame to transform from.
+    :param frame_to: Name of the frame to transform to.
+    :param etfrom: Evaluation time of frame_from.
+    :param etto: Evaluation time of frame_to.
+    :return: A position transformation matrix from frame_from to frame_to
+    """
+    cdef np.ndarray[np.double_t, ndim=2, mode="c"] p_rotate = np.empty((3, 3), dtype=np.double, order='C')
+    cdef np.double_t[:, ::1] c_rotate = p_rotate
+    pxfrm2_c(
+        frame_from,
+        frame_to,
+        etfrom,
+        etto,
+        <SpiceDouble (*)[3]> &c_rotate[0, 0]
+    )
+    check_for_spice_error()
+    return p_rotate
+
+
+@boundscheck(False)
+@wraparound(False)
+def pxfrm2_v(
+    const char* frame_from,
+    const char* frame_to,
+    etfroms: Double_N,
+    ettos: Double_N
+    ) -> Matrix_N_3:
+    """
+    Vectorized version of :py:meth:`~spiceypy.cyice.cyice.pxfrm2`
+
+    Return the 3x3 matrices that transform position vectors from one
+    specified frame at specified epochs to another specified
+    frame at other specified epochs.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/pxfrm2_c.html
+
+    :param frame_from: Name of the frame to transform from.
+    :param frame_to: Name of the frame to transform to.
+    :param etfroms: Evaluation times of frame_from.
+    :param ettos: Evaluation times of frame_to.
+    :return: Position transformation matrices from frame_from to frame_to
+    """
+    cdef const np.double_t[::1] c_etfroms = _as_double_array(etfroms, 1)
+    cdef const np.double_t[::1] c_ettos = _as_double_array(ettos, 1)
+    cdef Py_ssize_t i, n = c_etfroms.shape[0]
+    _check_same_len(n, c_ettos.shape[0], "etfroms", "ettos")
+    cdef np.ndarray[np.double_t, ndim=3, mode="c"] p_rotate = np.empty((n, 3, 3), dtype=np.double, order='C')
+    cdef SpiceDouble* base = <SpiceDouble*> np.PyArray_DATA(p_rotate)
+    with nogil:
+        for i in range(n):
+            pxfrm2_c(
+                frame_from,
+                frame_to,
+                c_etfroms[i],
+                c_ettos[i],
+                <SpiceDouble (*)[3]> (base + i*9)
+            )
+    check_for_spice_error()
+    return p_rotate
+
+
+def pxfrm2(
+    frame_from: str | np.str_,
+    frame_to: str | np.str_,
+    etfrom: float | float[::1],
+    etto: float | float[::1]
+    ) -> Matrix_3 | Matrix_N_3:
+    """
+    Return the 3x3 matrix that transforms position vectors from one
+    specified frame at a specified epoch to another specified
+    frame at another specified epoch.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/pxfrm2_c.html
+
+    :param frame_from: Name of the frame to transform from.
+    :param frame_to: Name of the frame to transform to.
+    :param etfrom: Evaluation time(s) of frame_from.
+    :param etto: Evaluation time(s) of frame_to.
+    :return: A position transformation matrix from frame_from to frame_to
+    """
+    if is_scalar(etfrom):
+        return pxfrm2_s(frame_from, frame_to, etfrom, etto)
+    else:
+        return pxfrm2_v(frame_from, frame_to, etfrom, etto)
 
 # Q
 

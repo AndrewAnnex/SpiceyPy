@@ -103,6 +103,9 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceChar     * name,
                        SpiceBoolean  * found)
 
+    cdef SpiceBoolean bodfnd_c(SpiceInt         body,
+                               ConstSpiceChar * item)
+
     cdef void bodn2c_c(ConstSpiceChar * name,
                        SpiceInt       * code,
                        SpiceBoolean   * found)
@@ -114,6 +117,12 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceDouble    * values)
 
     #C
+
+    cdef void cidfrm_c(SpiceInt        cent,
+                       SpiceInt        lenout,
+                       SpiceInt      * frcode,
+                       SpiceChar     * frname,
+                       SpiceBoolean  * found)
 
     cdef void ckgp_c(SpiceInt            inst,
                      SpiceDouble         sclkdp,
@@ -134,6 +143,12 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceBoolean      * found)
 
     cdef SpiceDouble clight_c()
+
+    cdef void cnmfrm_c(ConstSpiceChar * cname,
+                       SpiceInt         lenout,
+                       SpiceInt       * frcode,
+                       SpiceChar      * frname,
+                       SpiceBoolean   * found)
 
     cdef void conics_c(ConstSpiceDouble[8]  elts,
                        SpiceDouble          et,
@@ -253,6 +268,26 @@ cdef extern from "SpiceUsr.h" nogil:
                        const void  * lines,
                        SpiceDouble * epoch,
                        SpiceDouble * elems)
+
+    cdef void getfov_c(SpiceInt         instid,
+                       SpiceInt         room,
+                       SpiceInt         shapelen,
+                       SpiceInt         framelen,
+                       SpiceChar      * shape,
+                       SpiceChar      * frame,
+                       SpiceDouble[3]   bsight,
+                       SpiceInt       * n,
+                       void           * bounds)
+
+    cdef void getfvn_c(ConstSpiceChar * inst,
+                       SpiceInt         room,
+                       SpiceInt         shalen,
+                       SpiceInt         fralen,
+                       SpiceChar      * shape,
+                       SpiceChar      * frame,
+                       SpiceDouble[3]   bsight,
+                       SpiceInt       * n,
+                       void           * bounds)
 
     cdef void getmsg_c(ConstSpiceChar * option,
                        SpiceInt         msglen,
@@ -416,6 +451,12 @@ cdef extern from "SpiceUsr.h" nogil:
                        ConstSpiceChar *  tostring,
                        SpiceDouble       et,
                        SpiceDouble[3][3] xform)
+
+    cdef void pxfrm2_c(ConstSpiceChar *  frame_from,
+                       ConstSpiceChar *  frame_to,
+                       SpiceDouble       etfrom,
+                       SpiceDouble       etto,
+                       SpiceDouble[3][3] rotate)
 
     #Q
     cdef void qcktrc_c(SpiceInt    tracelen,
