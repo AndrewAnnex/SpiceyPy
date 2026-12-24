@@ -73,6 +73,13 @@ def load_phobos_dsk():
     spice.furnsh(ExtraKernels.phobosDsk)
 
 
+@pytest.fixture
+def phobos_dla(load_phobos_dsk):
+    # handle and DLA descriptor of the Phobos DSK segment
+    handle = spice.kdata(0, "DSK")[3]
+    return handle, spice.dlabfs(handle)
+
+
 # surface names and codes from the srfcss_c/srfs2c_c examples
 SURFACE_NAMES_KERNEL = """\\begindata
 NAIF_SURFACE_NAME += ( 'MGS MOLA  64 pixel/deg',
@@ -609,6 +616,42 @@ def test_dpr(function, grouped_benchmark):
     assert function() == 180.0 / np.arccos(-1.0)
 
 
+@pytest.mark.parametrize("function", [cyice.dskp02, spice.dskp02], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dskp02"], indirect=True)
+def test_dskp02(function, grouped_benchmark, phobos_dla):
+    handle, dladsc = phobos_dla
+    plates = grouped_benchmark(function, handle, dladsc, 1, 100)
+    assert plates.shape == (100, 3)
+    npt.assert_array_equal(plates[:2], [[1, 9, 2], [1, 2, 3]])
+    npt.assert_array_equal(plates, spice.dskp02(handle, dladsc, 1, 100))
+
+
+@pytest.mark.parametrize("function", [cyice.dskv02, spice.dskv02], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dskv02"], indirect=True)
+def test_dskv02(function, grouped_benchmark, phobos_dla):
+    handle, dladsc = phobos_dla
+    vrtces = grouped_benchmark(function, handle, dladsc, 1, 100)
+    assert vrtces.shape == (100, 3)
+    npt.assert_array_almost_equal(vrtces[0], [5.12656957900699912362e-16, 0.0, -8.3726])
+    npt.assert_array_equal(vrtces, spice.dskv02(handle, dladsc, 1, 100))
+
+
+@pytest.mark.parametrize("function", [cyice.dskxsi, spice.dskxsi], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dskxsi"], indirect=True)
+def test_dskxsi(function, grouped_benchmark, load_phobos_dsk):
+    vertex = spice.latrec(1.0e10, 0.0, 0.0)
+    raydir = spice.vminus(vertex)
+    xpt, handle, dladsc, dskdsc, dc, ic = grouped_benchmark(
+        function, False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vertex, raydir
+    )
+    npt.assert_array_almost_equal(xpt, [12.3668, 0.0, 0.0])
+    assert dskdsc.center == 401
+    assert ic[0] in (349, 350, 420, 421, 422, 423)
+    assert dc[0] == pytest.approx(0.0)
+    # the descriptors are the ctypes types, usable by the ctypes functions
+    assert spice.dskz02(handle, dladsc) == (422, 840)
+
+
 @pytest.mark.parametrize("function", [cyice.dskxv, spice.dskxv], ids=get_module_name)
 @pytest.mark.parametrize("grouped_benchmark", ["dskxv"], indirect=True)
 def test_dskxv(function, grouped_benchmark, load_phobos_dsk):
@@ -625,6 +668,13 @@ def test_dskxv(function, grouped_benchmark, load_phobos_dsk):
     e_xpt, e_found = spice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vtxarr, dirarr)
     npt.assert_array_equal(xpt, e_xpt)
     npt.assert_array_equal(found, e_found)
+
+
+@pytest.mark.parametrize("function", [cyice.dskz02, spice.dskz02], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dskz02"], indirect=True)
+def test_dskz02(function, grouped_benchmark, phobos_dla):
+    handle, dladsc = phobos_dla
+    assert grouped_benchmark(function, handle, dladsc) == (422, 840)
 
 
 # E
