@@ -236,6 +236,8 @@ cdef inline int _check_dim(Py_ssize_t got, Py_ssize_t expected, str name) except
     return 0
 
 
+@boundscheck(False)
+@wraparound(False)
 cdef np.ndarray _c_string_rows(np.ndarray arr, Py_ssize_t row_len=0):
     # Copy a 1-D array of strings into a zero-filled (n, row_len) char buffer,
     # one null-terminated C string per row, so the CSPICE loops in the string
@@ -256,7 +258,7 @@ cdef np.ndarray _c_string_rows(np.ndarray arr, Py_ssize_t row_len=0):
     cdef const char* src
     cdef const Py_UCS4* usrc
     cdef Py_UCS4 cp
-    cdef char* dst
+    cdef unsigned char[:, ::1] dst
     cdef np.ndarray out
     cdef list items
     cdef object item
@@ -273,13 +275,13 @@ cdef np.ndarray _c_string_rows(np.ndarray arr, Py_ssize_t row_len=0):
         if row_len == 0:
             row_len = width + 1
         out = np.zeros((n, row_len), dtype=np.uint8, order='C')
-        dst = <char*> np.PyArray_DATA(out)
+        dst = out
         for i in range(n):
             bitem = items[i]
             width = len(bitem)
             if width >= row_len:
                 raise ValueError(f"String at index {i} is too long for max_len={row_len}")
-            memcpy(dst + i*row_len, <const char*> bitem, width)
+            memcpy(&dst[i, 0], <const char*> bitem, width)
         return out
     elif typenum == np.NPY_UNICODE or typenum == np.NPY_STRING:
         # the UCS4 reads below need native byte order and aligned elements
@@ -291,7 +293,8 @@ cdef np.ndarray _c_string_rows(np.ndarray arr, Py_ssize_t row_len=0):
     if row_len == 0:
         row_len = width + 1
     out = np.zeros((n, row_len), dtype=np.uint8, order='C')
-    dst = <char*> np.PyArray_DATA(out)
+    dst = out
+    # arr may be any strided S or U array; memoryviews cannot type U arrays
     cdef Py_ssize_t stride = np.PyArray_STRIDE(arr, 0)
     cdef const char* data = <const char*> np.PyArray_DATA(arr)
     for i in range(n):
@@ -302,7 +305,7 @@ cdef np.ndarray _c_string_rows(np.ndarray arr, Py_ssize_t row_len=0):
                     break
                 if j >= row_len - 1:
                     raise ValueError(f"String at index {i} is too long for max_len={row_len}")
-                dst[i*row_len + j] = src[j]
+                dst[i, j] = <unsigned char> src[j]
         else:
             usrc = <const Py_UCS4*> src
             for j in range(width):
@@ -314,7 +317,7 @@ cdef np.ndarray _c_string_rows(np.ndarray arr, Py_ssize_t row_len=0):
                     str(arr[i]).encode('ascii')
                 if j >= row_len - 1:
                     raise ValueError(f"String at index {i} is too long for max_len={row_len}")
-                dst[i*row_len + j] = <char> cp
+                dst[i, j] = <unsigned char> cp
     return out
 
 
@@ -323,6 +326,8 @@ cdef inline bint _is_space(unsigned char c) noexcept nogil:
     return c == 32 or (9 <= c <= 13)
 
 
+@boundscheck(False)
+@wraparound(False)
 cdef np.ndarray _c_string_rows_to_unicode(np.ndarray buf):
     # Convert the zero-filled (n, width) uint8 C-contiguous buffer a string _v
     # function had CSPICE write into to a U{width} array in one pass: each row
@@ -331,21 +336,20 @@ cdef np.ndarray _c_string_rows_to_unicode(np.ndarray buf):
     # the S to U cast did. Replaces view(S) -> np.char.rstrip -> astype(U),
     # which built two intermediate arrays.
     cdef Py_ssize_t i, j, ln, n = buf.shape[0], width = buf.shape[1]
-    cdef const unsigned char* base = <const unsigned char*> np.PyArray_DATA(buf)
-    cdef const unsigned char* row
+    cdef const unsigned char[:, ::1] rows = buf
     cdef np.ndarray out = np.zeros(n, dtype=np.dtype(('U', width)))
+    # memoryviews cannot type U arrays
     cdef Py_UCS4* dst = <Py_UCS4*> np.PyArray_DATA(out)
     for i in range(n):
-        row = base + i*width
         ln = 0
-        while ln < width and row[ln] != 0:
+        while ln < width and rows[i, ln] != 0:
             ln += 1
-        while ln > 0 and _is_space(row[ln - 1]):
+        while ln > 0 and _is_space(rows[i, ln - 1]):
             ln -= 1
         for j in range(ln):
-            if row[j] > 127:
-                (<bytes> row[:ln]).decode('ascii')
-            dst[i*width + j] = row[j]
+            if rows[i, j] > 127:
+                (<bytes> (&rows[i, 0])[:ln]).decode('ascii')
+            dst[i*width + j] = rows[i, j]
     return out
 
 
@@ -950,13 +954,11 @@ def bodn2c_v(
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
     cdef np.int32_t[::1] c_found = p_found
     # one null-terminated row per string, owned by the buffer
-    cdef np.ndarray c_rows = _c_string_rows(names)
-    cdef Py_ssize_t row_len = c_rows.shape[1]
-    cdef const char* c_base = <const char*> np.PyArray_DATA(c_rows)
+    cdef const unsigned char[:, ::1] c_rows = _c_string_rows(names)
     with nogil:
         for i in range(n):
             bodn2c_c(
-                c_base + i*row_len,
+                <const char*> &c_rows[i, 0],
                 &c_codes[i],
                 <SpiceBoolean *> &c_found[i]
             )
@@ -1098,7 +1100,7 @@ def cidfrm_v(
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_frcodes = np.zeros(n, dtype=np.int32, order='C')
     cdef SpiceInt[::1] c_frcodes = p_frcodes
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_frnames = np.zeros((n, width), dtype=np.uint8, order='C')
-    cdef char* base = <char*> np.PyArray_DATA(p_frnames)
+    cdef unsigned char[:, ::1] c_frnames = p_frnames
     # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
     cdef np.int32_t[::1] c_found = p_found
@@ -1108,7 +1110,7 @@ def cidfrm_v(
                 c_cents[i],
                 c_lenout,
                 &c_frcodes[i],
-                base + i*width,
+                <char*> &c_frnames[i, 0],
                 <SpiceBoolean *> &c_found[i]
             )
     check_for_spice_error()
@@ -1484,24 +1486,22 @@ def cnmfrm_v(
     # even when cnmfrm_c signals SPICE(STRINGTOOSHORT) for a lenout below 2
     cdef Py_ssize_t width = max(c_lenout, 1)
     # one null-terminated row per input string, owned by the buffer
-    cdef np.ndarray c_rows = _c_string_rows(cnames)
-    cdef Py_ssize_t row_len = c_rows.shape[1]
-    cdef const char* c_base = <const char*> np.PyArray_DATA(c_rows)
+    cdef const unsigned char[:, ::1] c_rows = _c_string_rows(cnames)
     # initialize output arrays
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_frcodes = np.zeros(n, dtype=np.int32, order='C')
     cdef SpiceInt[::1] c_frcodes = p_frcodes
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_frnames = np.zeros((n, width), dtype=np.uint8, order='C')
-    cdef char* base = <char*> np.PyArray_DATA(p_frnames)
+    cdef unsigned char[:, ::1] c_frnames = p_frnames
     # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
     cdef np.int32_t[::1] c_found = p_found
     with nogil:
         for i in range(n):
             cnmfrm_c(
-                c_base + i*row_len,
+                <const char*> &c_rows[i, 0],
                 c_lenout,
                 &c_frcodes[i],
-                base + i*width,
+                <char*> &c_frnames[i, 0],
                 <SpiceBoolean *> &c_found[i]
             )
     check_for_spice_error()
@@ -2300,6 +2300,8 @@ def dskxv(
     cdef SpiceBoolean c_pri = SPICETRUE if pri else SPICEFALSE
     cdef np.ndarray p_srflst = _as_surface_list(srflst)
     cdef SpiceInt c_nsurf = p_srflst.shape[0]
+    # srflst is often empty (all surfaces), which a memoryview cannot take an
+    # element address of; NumPy's data pointer is valid even then
     cdef const SpiceInt* c_srflst = <const SpiceInt*> np.PyArray_DATA(p_srflst)
     cdef np.ndarray p_vtxarr = _as_double_array(vtxarr, 2)
     cdef np.ndarray p_dirarr = _as_double_array(dirarr, 2)
@@ -2308,6 +2310,8 @@ def dskxv(
     cdef Py_ssize_t n = p_vtxarr.shape[0]
     _check_same_len(n, p_dirarr.shape[0], "vtxarr", "dirarr")
     cdef SpiceInt c_nrays = n
+    # no rays is passed on for dskxv_c to signal SPICE(INVALIDCOUNT); a
+    # memoryview cannot take an element address of an empty array
     cdef const void* c_vtxarr = np.PyArray_DATA(p_vtxarr)
     cdef const void* c_dirarr = np.PyArray_DATA(p_dirarr)
     # outputs hold at least one row, so the pointers are valid even when
@@ -2315,8 +2319,8 @@ def dskxv(
     cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_xptarr = np.zeros((max(n, 1), 3), dtype=np.double, order='C')
     # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_fndarr = np.zeros(max(n, 1), dtype=np.int32, order='C')
-    cdef void* c_xptarr = np.PyArray_DATA(p_xptarr)
-    cdef SpiceBoolean* c_fndarr = <SpiceBoolean*> np.PyArray_DATA(p_fndarr)
+    cdef np.double_t[:, ::1] c_xptarr = p_xptarr
+    cdef np.int32_t[::1] c_fndarr = p_fndarr
     with nogil:
         dskxv_c(
             c_pri,
@@ -2328,8 +2332,8 @@ def dskxv(
             c_nrays,
             c_vtxarr,
             c_dirarr,
-            c_xptarr,
-            c_fndarr
+            <SpiceDouble (*)[3]> &c_xptarr[0, 0],
+            <SpiceBoolean*> &c_fndarr[0]
         )
     check_for_spice_error()
     return p_xptarr[:n], p_fndarr[:n].astype(np.uint8)
@@ -3465,10 +3469,10 @@ def getfov(
     # so every pointer handed to CSPICE is valid; getfov_c signals
     # SPICE(STRINGTOOSHORT) for a length below 2 without writing, and
     # SPICE(BOUNDARYTOOBIG) before writing more than room vectors
-    cdef np.ndarray p_shape = np.zeros(max(c_shapelen, 1), dtype=np.uint8)
-    cdef np.ndarray p_frame = np.zeros(max(c_framelen, 1), dtype=np.uint8)
-    cdef char* c_shape = <char*> np.PyArray_DATA(p_shape)
-    cdef char* c_frame = <char*> np.PyArray_DATA(p_frame)
+    cdef unsigned char[::1] p_shape = np.zeros(max(c_shapelen, 1), dtype=np.uint8)
+    cdef unsigned char[::1] p_frame = np.zeros(max(c_framelen, 1), dtype=np.uint8)
+    cdef char* c_shape = <char*> &p_shape[0]
+    cdef char* c_frame = <char*> &p_frame[0]
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_bsight = np.empty(3, dtype=np.double, order='C')
     cdef np.double_t[::1] c_bsight = p_bsight
     cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_bounds = np.empty((max(c_room, 1), 3), dtype=np.double, order='C')
@@ -3525,10 +3529,10 @@ def getfvn(
     # so every pointer handed to CSPICE is valid; getfvn_c signals
     # SPICE(STRINGTOOSHORT) for a length below 2 without writing, and
     # SPICE(BOUNDARYTOOBIG) before writing more than room vectors
-    cdef np.ndarray p_shape = np.zeros(max(c_shapelen, 1), dtype=np.uint8)
-    cdef np.ndarray p_frame = np.zeros(max(c_framelen, 1), dtype=np.uint8)
-    cdef char* c_shape = <char*> np.PyArray_DATA(p_shape)
-    cdef char* c_frame = <char*> np.PyArray_DATA(p_frame)
+    cdef unsigned char[::1] p_shape = np.zeros(max(c_shapelen, 1), dtype=np.uint8)
+    cdef unsigned char[::1] p_frame = np.zeros(max(c_framelen, 1), dtype=np.uint8)
+    cdef char* c_shape = <char*> &p_shape[0]
+    cdef char* c_frame = <char*> &p_frame[0]
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_bsight = np.empty(3, dtype=np.double, order='C')
     cdef np.double_t[::1] c_bsight = p_bsight
     cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_bounds = np.empty((max(c_room, 1), 3), dtype=np.double, order='C')
@@ -4597,10 +4601,12 @@ def latsrf(
     _check_dim(p_lonlat.shape[1], 2, "lonlat")
     cdef Py_ssize_t n = p_lonlat.shape[0]
     cdef SpiceInt c_npts = n
+    # may be empty (no points), which a memoryview cannot take an element
+    # address of
     cdef const void* c_lonlat = np.PyArray_DATA(p_lonlat)
     # at least one row, so the pointer is valid when there are no points
     cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_srfpts = np.empty((max(n, 1), 3), dtype=np.double, order='C')
-    cdef void* c_srfpts = np.PyArray_DATA(p_srfpts)
+    cdef np.double_t[:, ::1] c_srfpts = p_srfpts
     with nogil:
         latsrf_c(
             method,
@@ -4609,7 +4615,7 @@ def latsrf(
             fixref,
             c_npts,
             c_lonlat,
-            c_srfpts
+            <SpiceDouble (*)[3]> &c_srfpts[0, 0]
         )
     check_for_spice_error()
     return p_srfpts[:n]
@@ -5584,7 +5590,7 @@ def pxfrm2_v(
     cdef Py_ssize_t i, n = c_etfroms.shape[0]
     _check_same_len(n, c_ettos.shape[0], "etfroms", "ettos")
     cdef np.ndarray[np.double_t, ndim=3, mode="c"] p_rotate = np.empty((n, 3, 3), dtype=np.double, order='C')
-    cdef SpiceDouble* base = <SpiceDouble*> np.PyArray_DATA(p_rotate)
+    cdef np.double_t[:, :, ::1] c_rotate = p_rotate
     with nogil:
         for i in range(n):
             pxfrm2_c(
@@ -5592,7 +5598,7 @@ def pxfrm2_v(
                 frame_to,
                 c_etfroms[i],
                 c_ettos[i],
-                <SpiceDouble (*)[3]> (base + i*9)
+                <SpiceDouble (*)[3]> &c_rotate[i, 0, 0]
             )
     check_for_spice_error()
     return p_rotate
@@ -6612,14 +6618,12 @@ def scencd_v(
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_sclkdps = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_sclkdps = p_sclkdps
     # one null-terminated row per string, owned by the buffer
-    cdef np.ndarray c_rows = _c_string_rows(sclkchs)
-    cdef Py_ssize_t row_len = c_rows.shape[1]
-    cdef const char* c_base = <const char*> np.PyArray_DATA(c_rows)
+    cdef const unsigned char[:, ::1] c_rows = _c_string_rows(sclkchs)
     with nogil:
         for i in range(n):
             scencd_c(
                 c_sc,
-                c_base + i*row_len,
+                <const char*> &c_rows[i, 0],
                 &c_sclkdps[i]
             )
     check_for_spice_error()
@@ -6878,14 +6882,12 @@ def scs2e_v(
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_ets = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_ets = p_ets
     # one null-terminated row per string, owned by the buffer
-    cdef np.ndarray c_rows = _c_string_rows(sclkchs)
-    cdef Py_ssize_t row_len = c_rows.shape[1]
-    cdef const char* c_base = <const char*> np.PyArray_DATA(c_rows)
+    cdef const unsigned char[:, ::1] c_rows = _c_string_rows(sclkchs)
     with nogil:
         for i in range(n):
             scs2e_c(
                 c_sc,
-                c_base + i*row_len,
+                <const char*> &c_rows[i, 0],
                 &c_ets[i]
             )
     check_for_spice_error()
@@ -9237,13 +9239,11 @@ def str2et_v(
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_ets = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_ets = p_ets
     # one null-terminated row per string, owned by the buffer
-    cdef np.ndarray c_rows = _c_string_rows(times)
-    cdef Py_ssize_t row_len = c_rows.shape[1]
-    cdef const char* c_base = <const char*> np.PyArray_DATA(c_rows)
+    cdef const unsigned char[:, ::1] c_rows = _c_string_rows(times)
     with nogil:
         for i in range(n):
             str2et_c(
-                c_base + i*row_len,
+                <const char*> &c_rows[i, 0],
                 &c_ets[i]
             )
     check_for_spice_error()
@@ -9668,10 +9668,12 @@ def srfnrm(
     _check_dim(p_srfpts.shape[1], 3, "srfpts")
     cdef Py_ssize_t n = p_srfpts.shape[0]
     cdef SpiceInt c_npts = n
+    # may be empty (no points), which a memoryview cannot take an element
+    # address of
     cdef const void* c_srfpts = np.PyArray_DATA(p_srfpts)
     # at least one row, so the pointer is valid when there are no points
     cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_normls = np.empty((max(n, 1), 3), dtype=np.double, order='C')
-    cdef void* c_normls = np.PyArray_DATA(p_normls)
+    cdef np.double_t[:, ::1] c_normls = p_normls
     with nogil:
         srfnrm_c(
             method,
@@ -9680,7 +9682,7 @@ def srfnrm(
             fixref,
             c_npts,
             c_srfpts,
-            c_normls
+            <SpiceDouble (*)[3]> &c_normls[0, 0]
         )
     check_for_spice_error()
     return p_normls[:n]
@@ -11076,13 +11078,11 @@ def utc2et_v(
     cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_ets = np.empty(n, dtype=np.double, order='C')
     cdef np.double_t[::1] c_ets = p_ets
     # one null-terminated row per string, owned by the buffer
-    cdef np.ndarray c_rows = _c_string_rows(utcstr)
-    cdef Py_ssize_t row_len = c_rows.shape[1]
-    cdef const char* c_base = <const char*> np.PyArray_DATA(c_rows)
+    cdef const unsigned char[:, ::1] c_rows = _c_string_rows(utcstr)
     with nogil:
         for i in range(n):
             utc2et_c(
-                c_base + i*row_len,
+                <const char*> &c_rows[i, 0],
                 &c_ets[i]
             )
     check_for_spice_error()
