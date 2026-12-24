@@ -11,6 +11,8 @@ Benchmark coverage for the same functions lives in
 spiceypy/benchmarks/test_cyice.py.
 """
 
+import ctypes
+
 import numpy as np
 import numpy.testing as npt
 import pytest
@@ -21,9 +23,11 @@ from spiceypy.utils.exceptions import (
     NotFoundError,
     SpiceARRAYTOOSMALL,
     SpiceBADARRAYSIZE,
+    SpiceBADPRIORITYSPEC,
     SpiceBOUNDARYTOOBIG,
     SpiceEMPTYSTRING,
     SpiceIDCODENOTFOUND,
+    SpiceINDEXOUTOFRANGE,
     SpiceINVALIDCOUNT,
     SpiceKERNELVARNOTFOUND,
     SpiceORBITDECAY,
@@ -1234,3 +1238,172 @@ def test_dskxv_misses(load_phobos_dsk):
     npt.assert_array_equal(found, [1, 0, 1, 0])
     npt.assert_array_equal(found, spice.dskxv(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vtx, dirs)[1])
     npt.assert_array_equal(xpt[[1, 3]], np.zeros((2, 3)))
+
+
+# DSK type 2 segment data and dskxsi, which pass DLA/DSK descriptors
+
+
+@pytest.fixture
+def phobos_dla(load_phobos_dsk):
+    # handle and DLA descriptor of the Phobos DSK segment
+    handle = spice.kdata(0, "DSK")[3]
+    return handle, spice.dlabfs(handle)
+
+
+class _LongerDLADescr(spice.stypes.SpiceDLADescr):
+    _fields_ = [("extra", ctypes.c_int)]
+
+
+dla_input_calls = [
+    pytest.param(lambda h, d: cyice.dskz02(h, d), id="dskz02"),
+    pytest.param(lambda h, d: cyice.dskp02(h, d, 1, 1), id="dskp02"),
+    pytest.param(lambda h, d: cyice.dskv02(h, d, 1, 1), id="dskv02"),
+]
+
+
+@pytest.mark.parametrize("call", dla_input_calls)
+@pytest.mark.parametrize(
+    "bad, error",
+    [
+        pytest.param(lambda d: bytes(d), TypeError, id="bytes"),
+        pytest.param(lambda d: d.bwdptr, TypeError, id="int"),
+        pytest.param(lambda d: spice.stypes.SpiceDSKDescr(), TypeError, id="dskdescr"),
+        pytest.param(lambda d: _LongerDLADescr(), TypeError, id="subclass"),
+    ],
+)
+def test_dla_descriptor_inputs_checked(call, bad, error, phobos_dla):
+    # only the exact ctypes SpiceDLADescr, whose size cyice checks on import,
+    # is handed to CSPICE; a subclass could add fields
+    handle, dladsc = phobos_dla
+    with pytest.raises(error):
+        call(handle, bad(dladsc))
+    assert not spice.failed()
+
+
+@pytest.mark.parametrize(
+    "call, error",
+    [
+        pytest.param(lambda h, d: cyice.dskp02(h, d, 1, 0), SpiceVALUEOUTOFRANGE, id="dskp02-room-0"),
+        pytest.param(lambda h, d: cyice.dskv02(h, d, 1, -1), SpiceVALUEOUTOFRANGE, id="dskv02-room-negative"),
+        pytest.param(lambda h, d: cyice.dskp02(h, d, 0, 1), SpiceINDEXOUTOFRANGE, id="dskp02-start-0"),
+        pytest.param(lambda h, d: cyice.dskv02(h, d, 423, 1), SpiceINDEXOUTOFRANGE, id="dskv02-start-past-end"),
+    ],
+)
+def test_dsk02_room_and_start_signal_spice_errors(call, error, phobos_dla):
+    handle, dladsc = phobos_dla
+    with pytest.raises(error):
+        call(handle, dladsc)
+    assert not spice.failed()
+
+
+def test_dsk02_outputs_trimmed_to_count(phobos_dla):
+    # unlike the ctypes dskv02, which returns all room rows, both functions
+    # return only the n rows CSPICE wrote
+    handle, dladsc = phobos_dla
+    nv, nplates = cyice.dskz02(handle, dladsc)
+    vrtces = cyice.dskv02(handle, dladsc, nv - 1, 10)
+    assert vrtces.shape == (2, 3)
+    npt.assert_array_equal(vrtces, spice.dskv02(handle, dladsc, nv - 1, 10)[:2])
+    plates = cyice.dskp02(handle, dladsc, nplates, 10)
+    assert plates.shape == (1, 3)
+    npt.assert_array_equal(plates, spice.dskp02(handle, dladsc, nplates, 10))
+
+
+@pytest.mark.parametrize(
+    "srflst",
+    [
+        pytest.param([], id="empty"),
+        pytest.param(np.array([], dtype=np.int64), id="empty-int64"),
+        pytest.param("surface", id="surface-id"),
+    ],
+)
+def test_dskxsi_matches_ctypes(srflst, phobos_dla):
+    handle, dladsc = phobos_dla
+    if isinstance(srflst, str):
+        srflst = [spice.dskgd(handle, dladsc).surfce]
+    vertex = spice.latrec(1.0e10, 0.3, 0.2)
+    raydir = spice.vminus(vertex)
+    res = cyice.dskxsi(False, "PHOBOS", srflst, 0.0, "IAU_PHOBOS", vertex, raydir)
+    expected = spice.dskxsi(False, "PHOBOS", list(srflst), 0.0, "IAU_PHOBOS", vertex, raydir)
+    npt.assert_array_equal(res[0], expected[0])
+    assert res[1] == expected[1] == handle
+    # descriptors come back as the ctypes types, with identical contents
+    assert type(res[2]) is spice.stypes.SpiceDLADescr
+    assert type(res[3]) is spice.stypes.SpiceDSKDescr
+    assert bytes(res[2]) == bytes(expected[2]) == bytes(dladsc)
+    assert bytes(res[3]) == bytes(expected[3]) == bytes(spice.dskgd(handle, dladsc))
+    npt.assert_array_equal(res[4], expected[4])
+    npt.assert_array_equal(res[5], expected[5])
+    # and they feed straight back into both the cyice and ctypes functions
+    assert cyice.dskz02(res[1], res[2]) == spice.dskz02(res[1], res[2])
+
+
+def test_dskxsi_miss(load_phobos_dsk, monkeypatch):
+    vertex = spice.latrec(1.0e10, 0.0, 0.0)
+    with pytest.raises(NotFoundError):
+        cyice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vertex, vertex)
+    assert not spice.failed()
+    monkeypatch.setattr(spice.config, "catch_false_founds", False)
+    res = cyice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vertex, vertex)
+    assert res[-1] is False
+    assert res[-1] == spice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vertex, vertex)[-1]
+
+
+@pytest.mark.parametrize(
+    "call, error",
+    [
+        pytest.param(lambda v: cyice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", v[:2], -v), ValueError, id="vertex-short"),
+        pytest.param(lambda v: cyice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", v, np.append(-v, 0.0)), ValueError, id="raydir-long"),
+        pytest.param(lambda v: cyice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", v.reshape(1, 3), -v), ValueError, id="vertex-2d"),
+        pytest.param(lambda v: cyice.dskxsi(False, "PHOBOS", [[1]], 0.0, "IAU_PHOBOS", v, -v), ValueError, id="srflst-2d"),
+        pytest.param(lambda v: cyice.dskxsi(True, "PHOBOS", [], 0.0, "IAU_PHOBOS", v, -v), SpiceBADPRIORITYSPEC, id="pri"),
+    ],
+)
+def test_dskxsi_bad_inputs(call, error, load_phobos_dsk):
+    with pytest.raises(error):
+        call(np.array(spice.latrec(1.0e10, 0.0, 0.0)))
+    assert not spice.failed()
+
+
+# descriptors built by hand from the Phobos segment's known values. Every
+# field is set or read by name on the ctypes side and at its CSPICE header
+# offset on the C side, so these only pass if the two layouts agree field
+# for field on the platform under test
+
+PHOBOS_DLA_FIELDS = dict(
+    _bwdptr=-1, _fwdptr=-1, _ibase=11, _isize=8977, _dbase=0, _dsize=1300, _cbase=0, _csize=0
+)
+
+
+def test_hand_built_dla_descriptor_input(phobos_dla):
+    handle, dladsc = phobos_dla
+    built = spice.stypes.SpiceDLADescr(**PHOBOS_DLA_FIELDS)
+    assert cyice.dskz02(handle, built) == (422, 840)
+    npt.assert_array_equal(cyice.dskp02(handle, built, 1, 840), spice.dskp02(handle, dladsc, 1, 840))
+    npt.assert_array_equal(cyice.dskv02(handle, built, 1, 422), spice.dskv02(handle, dladsc, 1, 422))
+
+
+def test_hand_built_descriptors_match_dskxsi_output(load_phobos_dsk):
+    vertex = spice.latrec(1.0e10, 0.0, 0.0)
+    _, _, dladsc, dskdsc, _, _ = cyice.dskxsi(False, "PHOBOS", [], 0.0, "IAU_PHOBOS", vertex, spice.vminus(vertex))
+    assert bytes(dladsc) == bytes(spice.stypes.SpiceDLADescr(**PHOBOS_DLA_FIELDS))
+    # the radius bounds and time span are written with repr precision, so they
+    # round-trip exactly; corpar is left at its default, all zeros, as it is
+    # for this segment
+    built = spice.stypes.SpiceDSKDescr(
+        _surfce=401,
+        _center=401,
+        _dclass=1,
+        _dtype=2,
+        _frmcde=10021,
+        _corsys=1,
+        _co1min=-np.pi,
+        _co1max=np.pi,
+        _co2min=-np.pi / 2,
+        _co2max=np.pi / 2,
+        _co3min=8.181895873588292,
+        _co3max=13.89340000000111,
+        _start=-1577879958.8160586,
+        _stop=1577880069.1839132,
+    )
+    assert bytes(dskdsc) == bytes(built)

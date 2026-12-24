@@ -37,6 +37,7 @@ SOFTWARE.
 
 from libc.stdlib cimport calloc, free
 from libc.string cimport strlen, memcpy
+from libc.stdint cimport uintptr_t
 from cython      cimport boundscheck, wraparound
 from cpython.float      cimport PyFloat_Check
 from cpython.long       cimport PyLong_Check
@@ -44,6 +45,7 @@ from cpython.unicode    cimport PyUnicode_DecodeUTF8, PyUnicode_Check, PyUnicode
 from cpython.bool       cimport PyBool_Check, PyBool_FromLong
 from cpython.tuple      cimport PyTuple_GET_SIZE
 
+import ctypes
 import functools
 from typing import Annotated, Literal
 
@@ -96,6 +98,7 @@ Double_10   = Annotated[DoubleArray, Literal[10]]
 Double_N_8  = Annotated[DoubleArray, Literal["N", 8]]
 Double_N_10 = Annotated[DoubleArray, Literal["N", 10]]
 Double_N_2  = Annotated[DoubleArray, Literal["N", 2]]
+Int_N_3     = Annotated[IntArray, Literal["N", 3]]
 Vector      = Annotated[DoubleArray, Literal[3]]
 Vector_N    = Annotated[DoubleArray, Literal["N", 3]]
 Cylindrical_N    = Annotated[DoubleArray, Literal["N", 3]]
@@ -115,6 +118,7 @@ Matrix_N_6  = Annotated[DoubleArray, Literal["N", 6, 6]]
 
 from . cimport cyice
 from spiceypy import config
+from spiceypy.utils import support_types as stypes
 from spiceypy.utils.exceptions import dynamically_instantiate_spiceyerror, NotFoundError, SpiceyError
 
 
@@ -343,6 +347,38 @@ cdef np.ndarray _c_string_rows_to_unicode(np.ndarray buf):
                 (<bytes> row[:ln]).decode('ascii')
             dst[i*width + j] = row[j]
     return out
+
+
+cdef np.ndarray _as_surface_list(object srflst):
+    # Coerce a DSK surface ID list to a 1-D int32 array, which is what CSPICE
+    # reads as SpiceInt on every platform. An empty list means all surfaces;
+    # np.asarray([]) is float64, which the same_kind cast would reject.
+    # NumPy always gives an array, even an empty one, a valid data pointer.
+    cdef np.ndarray arr = np.asarray(srflst)
+    if arr.size == 0:
+        return np.zeros(0, dtype=np.int32)
+    if arr.ndim != 1:
+        raise ValueError(f"srflst must be a 1-D list of surface IDs, got {arr.ndim}-D")
+    return arr.astype(np.int32, order='C', casting='same_kind', copy=False)
+
+
+# ctypes lays out Structure fields with the platform C rules, the same as the
+# CSPICE headers, so the ctypes descriptors in support_types can be handed to
+# CSPICE in place; their sizes are checked against CSPICE's structs once, here
+if (ctypes.sizeof(stypes.SpiceDLADescr) != sizeof(SpiceDLADescr)
+        or ctypes.sizeof(stypes.SpiceDSKDescr) != sizeof(SpiceDSKDescr)):
+    raise ImportError("support_types descriptor sizes do not match CSPICE's SpiceDLADescr/SpiceDSKDescr")
+
+
+cdef void* _descr_ptr(object descr, object cls) except NULL:
+    # Pointer to the struct inside a ctypes descriptor (such as a SpiceDLADescr
+    # from spiceypy.dlabfs), so CSPICE reads or writes it in place. Only the
+    # exact class is accepted, so its size is the one checked above; a
+    # subclass could add fields. The pointer is valid while the caller holds
+    # descr.
+    if type(descr) is not cls:
+        raise TypeError(f"expected a {cls.__name__}, got {type(descr).__name__}")
+    return <void*> <uintptr_t> ctypes.addressof(descr)
 
 
 cdef inline char[:, ::1] make_char_array(np.ndarray input_array, int max_len):
@@ -2066,6 +2102,175 @@ def dpr() -> float:
     return dpr_c()
 
 
+def dskp02(
+    int handle,
+    dladsc: stypes.SpiceDLADescr,
+    int start,
+    int room
+    ) -> Int_N_3:
+    """
+    Fetch triangular plates from a type 2 DSK segment.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskp02_c.html
+
+    :param handle: DSK file handle.
+    :param dladsc: DLA descriptor.
+    :param start: Start index.
+    :param room: Amount of room in output array.
+    :return: Array containing plates.
+    """
+    cdef const SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _descr_ptr(dladsc, stypes.SpiceDLADescr)
+    cdef SpiceInt c_handle = handle
+    cdef SpiceInt c_start = start
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_n = 0
+    # at least one row, so the pointer is valid when dskp02_c signals
+    # SPICE(VALUEOUTOFRANGE) for a room below 1; it writes at most room plates
+    cdef np.ndarray[np.int32_t, ndim=2, mode='c'] p_plates = np.zeros((max(c_room, 1), 3), dtype=np.int32, order='C')
+    cdef SpiceInt[:, ::1] c_plates = p_plates
+    with nogil:
+        dskp02_c(
+            c_handle,
+            c_dladsc,
+            c_start,
+            c_room,
+            &c_n,
+            <SpiceInt (*)[3]> &c_plates[0, 0]
+        )
+    check_for_spice_error()
+    return p_plates[:c_n]
+
+
+def dskv02(
+    int handle,
+    dladsc: stypes.SpiceDLADescr,
+    int start,
+    int room
+    ) -> Vector_N:
+    """
+    Fetch vertices from a type 2 DSK segment.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskv02_c.html
+
+    :param handle: DSK file handle.
+    :param dladsc: DLA descriptor.
+    :param start: Start index.
+    :param room: Amount of room in output array.
+    :return: Array containing vertices.
+    """
+    cdef const SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _descr_ptr(dladsc, stypes.SpiceDLADescr)
+    cdef SpiceInt c_handle = handle
+    cdef SpiceInt c_start = start
+    cdef SpiceInt c_room = room
+    cdef SpiceInt c_n = 0
+    # at least one row, so the pointer is valid when dskv02_c signals
+    # SPICE(VALUEOUTOFRANGE) for a room below 1; it writes at most room vertices
+    cdef np.ndarray[np.double_t, ndim=2, mode='c'] p_vrtces = np.zeros((max(c_room, 1), 3), dtype=np.double, order='C')
+    cdef np.double_t[:, ::1] c_vrtces = p_vrtces
+    with nogil:
+        dskv02_c(
+            c_handle,
+            c_dladsc,
+            c_start,
+            c_room,
+            &c_n,
+            <SpiceDouble (*)[3]> &c_vrtces[0, 0]
+        )
+    check_for_spice_error()
+    return p_vrtces[:c_n]
+
+
+@cyice_found_exception_thrower
+def dskxsi(
+    pri: bool,
+    const char* target,
+    srflst: Int_N,
+    double et,
+    const char* fixref,
+    vertex: Vector,
+    raydir: Vector
+    ) -> tuple[Vector, int, stypes.SpiceDLADescr, stypes.SpiceDSKDescr, Double_N, Int_N, bool] | tuple[Vector, int, stypes.SpiceDLADescr, stypes.SpiceDSKDescr, Double_N, Int_N]:
+    """
+    Compute a ray-surface intercept using data provided by
+    multiple loaded DSK segments. Return information about
+    the source of the data defining the surface on which the
+    intercept was found: DSK handle, DLA and DSK descriptors,
+    and DSK data type-dependent parameters.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskxsi_c.html
+
+    :param pri: Data prioritization flag.
+    :param target: Target body name.
+    :param srflst: Surface ID list.
+    :param et: Epoch, expressed as seconds past J2000 TDB.
+    :param fixref: Name of target body-fixed reference frame.
+    :param vertex: Vertex of ray.
+    :param raydir: Direction vector of ray.
+    :return:
+            Intercept point,
+            Handle of segment contributing surface data,
+            DLA descriptor of that segment,
+            DSK descriptor of that segment,
+            Double precision component of source info,
+            Integer component of source info,
+            Found flag (possibly)
+    """
+    cdef SpiceBoolean c_pri = SPICETRUE if pri else SPICEFALSE
+    cdef np.ndarray p_srflst = _as_surface_list(srflst)
+    cdef SpiceInt c_nsurf = p_srflst.shape[0]
+    # srflst is often empty (all surfaces), which a memoryview cannot take an
+    # element address of; NumPy's data pointer is valid even then
+    cdef const SpiceInt* c_srflst = <const SpiceInt*> np.PyArray_DATA(p_srflst)
+    cdef const np.double_t[::1] c_vertex = _as_double_array(vertex, 1)
+    cdef const np.double_t[::1] c_raydir = _as_double_array(raydir, 1)
+    _check_dim(c_vertex.shape[0], 3, "vertex")
+    _check_dim(c_raydir.shape[0], 3, "raydir")
+    # outputs; the dc and ic sizes come from SpiceDSK.h
+    cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_xpt = np.zeros(3, dtype=np.double, order='C')
+    cdef np.double_t[::1] c_xpt = p_xpt
+    cdef np.ndarray[np.double_t, ndim=1, mode='c'] p_dc = np.zeros(SPICE_DSKXSI_DCSIZE, dtype=np.double, order='C')
+    cdef np.double_t[::1] c_dc = p_dc
+    cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_ic = np.zeros(SPICE_DSKXSI_ICSIZE, dtype=np.int32, order='C')
+    cdef SpiceInt[::1] c_ic = p_ic
+    cdef SpiceInt c_handle = 0
+    # CSPICE writes the descriptors straight into these ctypes objects
+    p_dladsc = stypes.SpiceDLADescr()
+    p_dskdsc = stypes.SpiceDSKDescr()
+    cdef SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _descr_ptr(p_dladsc, stypes.SpiceDLADescr)
+    cdef SpiceDSKDescr* c_dskdsc = <SpiceDSKDescr*> _descr_ptr(p_dskdsc, stypes.SpiceDSKDescr)
+    cdef SpiceBoolean c_found = SPICEFALSE
+    with nogil:
+        dskxsi_c(
+            c_pri,
+            target,
+            c_nsurf,
+            c_srflst,
+            et,
+            fixref,
+            &c_vertex[0],
+            &c_raydir[0],
+            SPICE_DSKXSI_DCSIZE,
+            SPICE_DSKXSI_ICSIZE,
+            &c_xpt[0],
+            &c_handle,
+            c_dladsc,
+            c_dskdsc,
+            &c_dc[0],
+            &c_ic[0],
+            &c_found
+        )
+    check_for_spice_error()
+    return (
+        p_xpt,
+        c_handle,
+        p_dladsc,
+        p_dskdsc,
+        p_dc,
+        p_ic,
+        PyBool_FromLong(c_found),
+    )
+
+
 @boundscheck(False)
 @wraparound(False)
 def dskxv(
@@ -2093,13 +2298,9 @@ def dskxv(
     :return: Intercept point array and Found flag array.
     """
     cdef SpiceBoolean c_pri = SPICETRUE if pri else SPICEFALSE
-    p_srflst = np.asarray(srflst)
-    if p_srflst.size == 0:
-        # an empty list means all surfaces; np.asarray([]) is float64, which
-        # the same_kind cast below would reject
-        p_srflst = np.zeros(0, dtype=np.int32)
-    cdef const SpiceInt[::1] c_srflst = p_srflst.astype(np.int32, order='C', casting='same_kind', copy=False)
-    cdef SpiceInt c_nsurf = c_srflst.shape[0]
+    cdef np.ndarray p_srflst = _as_surface_list(srflst)
+    cdef SpiceInt c_nsurf = p_srflst.shape[0]
+    cdef const SpiceInt* c_srflst = <const SpiceInt*> np.PyArray_DATA(p_srflst)
     cdef np.ndarray p_vtxarr = _as_double_array(vtxarr, 2)
     cdef np.ndarray p_dirarr = _as_double_array(dirarr, 2)
     _check_dim(p_vtxarr.shape[1], 3, "vtxarr")
@@ -2107,12 +2308,6 @@ def dskxv(
     cdef Py_ssize_t n = p_vtxarr.shape[0]
     _check_same_len(n, p_dirarr.shape[0], "vtxarr", "dirarr")
     cdef SpiceInt c_nrays = n
-    # an empty memoryview has no element to take the address of; CSPICE does
-    # not read srflst when nsurf is 0, but give it a valid address anyway
-    cdef SpiceInt c_dummy_srf = 0
-    cdef const SpiceInt* c_srflst_ptr = &c_dummy_srf
-    if c_nsurf > 0:
-        c_srflst_ptr = &c_srflst[0]
     cdef const void* c_vtxarr = np.PyArray_DATA(p_vtxarr)
     cdef const void* c_dirarr = np.PyArray_DATA(p_dirarr)
     # outputs hold at least one row, so the pointers are valid even when
@@ -2127,7 +2322,7 @@ def dskxv(
             c_pri,
             target,
             c_nsurf,
-            c_srflst_ptr,
+            c_srflst,
             et,
             fixref,
             c_nrays,
@@ -2138,6 +2333,34 @@ def dskxv(
         )
     check_for_spice_error()
     return p_xptarr[:n], p_fndarr[:n].astype(np.uint8)
+
+
+def dskz02(
+    int handle,
+    dladsc: stypes.SpiceDLADescr
+    ) -> tuple[int, int]:
+    """
+    Return plate model size parameters---plate count and
+    vertex count---for a type 2 DSK segment.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskz02_c.html
+
+    :param handle: DSK file handle.
+    :param dladsc: DLA descriptor.
+    :return: Number of vertices, Number of plates.
+    """
+    cdef const SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _descr_ptr(dladsc, stypes.SpiceDLADescr)
+    cdef SpiceInt c_handle = handle
+    cdef SpiceInt c_nv = 0
+    cdef SpiceInt c_np = 0
+    dskz02_c(
+        c_handle,
+        c_dladsc,
+        &c_nv,
+        &c_np
+    )
+    check_for_spice_error()
+    return c_nv, c_np
 
 
 # E

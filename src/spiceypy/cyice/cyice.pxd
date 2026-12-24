@@ -72,6 +72,23 @@ cdef extern from "SpiceUsr.h" nogil:
     # ctypedef _SpiceCell SpiceCell
     # ctypedef const SpiceCell ConstSpiceCell
 
+    # DLA and DSK descriptors. The layouts come from SpiceDLA.h and SpiceDSK.h;
+    # cyice only copies and passes whole descriptors, so no fields are listed.
+    # They match the ctypes SpiceDLADescr and SpiceDSKDescr in
+    # spiceypy.utils.support_types, which _read_descr/_new_descr check by size.
+    ctypedef struct SpiceDLADescr:
+        pass
+
+    ctypedef const SpiceDLADescr ConstSpiceDLADescr
+
+    ctypedef struct SpiceDSKDescr:
+        pass
+
+    # sizes of the dskxsi_c dc and ic outputs
+    enum:
+        SPICE_DSKXSI_DCSIZE
+        SPICE_DSKXSI_ICSIZE
+
     # A
 
     cdef void azlcpo_c(ConstSpiceChar    * method,
@@ -187,6 +204,38 @@ cdef extern from "SpiceUsr.h" nogil:
 
     cdef SpiceDouble dpr_c()
 
+    cdef void dskp02_c(SpiceInt             handle,
+                       ConstSpiceDLADescr * dladsc,
+                       SpiceInt             start,
+                       SpiceInt             room,
+                       SpiceInt           * n,
+                       void               * plates)
+
+    cdef void dskv02_c(SpiceInt             handle,
+                       ConstSpiceDLADescr * dladsc,
+                       SpiceInt             start,
+                       SpiceInt             room,
+                       SpiceInt           * n,
+                       void               * vrtces)
+
+    cdef void dskxsi_c(SpiceBoolean         pri,
+                       ConstSpiceChar     * target,
+                       SpiceInt             nsurf,
+                       ConstSpiceInt      * srflst,
+                       SpiceDouble          et,
+                       ConstSpiceChar     * fixref,
+                       ConstSpiceDouble[3]  vertex,
+                       ConstSpiceDouble[3]  raydir,
+                       SpiceInt             maxd,
+                       SpiceInt             maxi,
+                       SpiceDouble[3]       xpt,
+                       SpiceInt           * handle,
+                       SpiceDLADescr      * dladsc,
+                       SpiceDSKDescr      * dskdsc,
+                       SpiceDouble        * dc,
+                       SpiceInt           * ic,
+                       SpiceBoolean       * found)
+
     cdef void dskxv_c(SpiceBoolean       pri,
                       ConstSpiceChar   * target,
                       SpiceInt           nsurf,
@@ -198,6 +247,11 @@ cdef extern from "SpiceUsr.h" nogil:
                       const void       * dirarr,
                       void             * xptarr,
                       SpiceBoolean     * fndarr)
+
+    cdef void dskz02_c(SpiceInt             handle,
+                       ConstSpiceDLADescr * dladsc,
+                       SpiceInt           * nv,
+                       SpiceInt           * np)
 
     #E
 
