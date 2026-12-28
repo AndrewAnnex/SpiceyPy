@@ -57,7 +57,9 @@ except Exception:
     _HAVE_REQUESTS = False
 
 
-cwd = tempfile.gettempdir()
+# where test kernels are downloaded and test output kernels are written; CI
+# points this at a cached directory so kernels are not downloaded every run
+cwd = os.environ.get("spiceypy_test_kernel_dir") or tempfile.gettempdir()
 
 
 def get_kernel_name_from_url(url: str) -> str:
@@ -203,9 +205,17 @@ def cleanup_core_kernels() -> None:
 def get_kernel(url: str, provided_hash: Optional[str] = None):
     kernel_name = get_kernel_name_from_url(url)
     kernel_file = os.path.join(cwd, kernel_name)
-    # does not download if files are present, which allows us to potentially cache kernels
-    if not os.path.isfile(kernel_file):
-        attempt_download(url, kernel_name, kernel_file, 5, provided_hash=provided_hash)
+    # does not download if a matching file is present, which allows kernels to
+    # be cached; a cached copy that does not match its hash is downloaded again
+    if os.path.isfile(kernel_file):
+        if provided_hash is None:
+            return
+        try:
+            verify_hash(kernel_file, kernel_name, provided_hash)
+            return
+        except AssertionError:
+            pass
+    attempt_download(url, kernel_name, kernel_file, 8, provided_hash=provided_hash)
 
 
 def verify_hash(target_file_name, kernel_name, provided_hash):
@@ -251,32 +261,32 @@ def attempt_download(
     provided_hash: Optional[str] = None,
 ) -> None:
     base = 1.0
-    current_attempt = 0
-    while current_attempt < num_attempts:
+    for attempt in range(1, num_attempts + 1):
         try:
             _download(kernel_name, target_file_name, url)
             # check file hash if provided, assumes md5
             if provided_hash is not None:
                 verify_hash(target_file_name, kernel_name, provided_hash)
-            # should be done
-            break
+            return
         except Exception as e:
-            err_msg = str(e)
             print(
-                f"Download of kernel: {kernel_name} failed with Error ({err_msg}), trying again after a bit.",
+                f"Download of kernel: {kernel_name} failed with Error ({e}) on attempt {attempt} of {num_attempts}.",
                 flush=True,
             )
-        current_attempt += 1
-        jitter = random.uniform(0, 1)
-        delay = min(60.0, base * (2 ** (current_attempt - 1)) + jitter)
-        print("\t Attempting to Download kernel again...", flush=True)
-        time.sleep(delay)
-    if current_attempt >= num_attempts:
-        raise BaseException(
-            "Error Downloading kernel: {}, check if kernel exists at url: {}".format(
-                kernel_name, url
-            )
+        if attempt < num_attempts:
+            # exponential backoff with jitter, so parallel CI jobs throttled by
+            # the server (HTTP 503) do not all retry at once
+            delay = min(60.0, base * (2 ** (attempt - 1)) + random.uniform(0, 1))
+            print("\t Attempting to Download kernel again...", flush=True)
+            time.sleep(delay)
+    # an Exception, not a BaseException: pytest 9 only caches a failed
+    # setup_module that raised an Exception, so a BaseException here showed up
+    # as an unrelated AssertionError in every later test of the module
+    raise RuntimeError(
+        "Error Downloading kernel: {}, check if kernel exists at url: {}".format(
+            kernel_name, url
         )
+    )
 
 
 def get_standard_kernels() -> None:
