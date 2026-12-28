@@ -12,6 +12,9 @@ env:
   MIRROR_BASE: https://raw.githubusercontent.com/AndrewAnnex/cspice-release-mirror/refs/heads/main/artifacts
   # bump to invalidate the cached CSPICE mirror archive
   CSPICE_CACHE: 0
+  # bump to invalidate the cached test kernels (the cache key also changes
+  # whenever gettestkernels.py, which pins every kernel URL and md5, changes)
+  TEST_KERNEL_CACHE: 0
   CMAKE_BUILD_PARALLEL_LEVEL: 4
 
 jobs:
@@ -90,11 +93,38 @@ jobs:
           test -d cspice-src-cache/cspice/src/cspice
           echo "CSPICE_SRC=$(pwd)/cspice-src-cache/cspice" >> "$GITHUB_ENV"
           echo "Provisioned CSPICE_SRC for Pyodide"
+      # Test kernels are cached so most runs make no requests to
+      # raw.githubusercontent.com, which throttles (HTTP 503 Backend.max_conn
+      # reached) the whole matrix downloading them at once. The cache is saved
+      # right after the download, before any test writes into the directory.
+      - name: Restore test kernels
+        id: test-kernels
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test-kernels
+          key: test-kernels-${{ runner.os }}-${{ hashFiles('src/spiceypy/tests/gettestkernels.py') }}-${{ env.TEST_KERNEL_CACHE }}
+      - name: Download test kernels
+        if: steps.test-kernels.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          spiceypy_test_kernel_dir: ${{ github.workspace }}/test-kernels
+        run: |
+          mkdir -p test-kernels
+          python -I -c "import sys; sys.path.insert(0, 'src/spiceypy/tests'); import gettestkernels; gettestkernels.download_kernels()"
+      - name: Save test kernels
+        if: steps.test-kernels.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test-kernels
+          key: ${{ steps.test-kernels.outputs.cache-primary-key }}
       - name: Build Pyodide wheel for SpiceyPy 🌶️ 🥧
         uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         env:
           CIBW_PLATFORM: pyodide
           CIBW_ARCHS: "wasm32"
+          # Pyodide's node runtime reads and writes host paths, so the tests use
+          # the cached kernels directly
+          CIBW_TEST_ENVIRONMENT: spiceypy_test_kernel_dir=${{ github.workspace }}/test-kernels spiceypy_do_not_remove_kernels=1
           CMAKE_BUILD_PARALLEL_LEVEL: 4
           SKBUILD_BUILD_VERBOSE: "true"
   test-conda:
@@ -136,8 +166,35 @@ jobs:
           SYSTEM_VERSION_COMPAT: 0
         run: 
           python -m pip install dist/*.whl
+      # Test kernels are cached so most runs make no requests to
+      # raw.githubusercontent.com, which throttles (HTTP 503 Backend.max_conn
+      # reached) the whole matrix downloading them at once. The cache is saved
+      # right after the download, before any test writes into the directory.
+      - name: Restore test kernels
+        id: test-kernels
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test-kernels
+          key: test-kernels-${{ runner.os }}-${{ hashFiles('src/spiceypy/tests/gettestkernels.py') }}-${{ env.TEST_KERNEL_CACHE }}
+      - name: Download test kernels
+        if: steps.test-kernels.outputs.cache-hit != 'true'
+        shell: bash -el {0}
+        env:
+          spiceypy_test_kernel_dir: ${{ github.workspace }}/test-kernels
+        run: |
+          mkdir -p test-kernels
+          python -I -c "import sys; sys.path.insert(0, 'src/spiceypy/tests'); import gettestkernels; gettestkernels.download_kernels()"
+      - name: Save test kernels
+        if: steps.test-kernels.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test-kernels
+          key: ${{ steps.test-kernels.outputs.cache-primary-key }}
       - name: Test 🧪 with coverage 📈
         shell: bash -el {0}
+        env:
+          spiceypy_test_kernel_dir: ${{ github.workspace }}/test-kernels
+          spiceypy_do_not_remove_kernels: 1
         run: |
           python -m coverage run --source spiceypy -m pytest --pyargs spiceypy --benchmark-disable
           # look for .coverage file
@@ -238,8 +295,35 @@ jobs:
           SYSTEM_VERSION_COMPAT: 0
         run:
           uv pip install dist/*.whl
+      # Test kernels are cached so most runs make no requests to
+      # raw.githubusercontent.com, which throttles (HTTP 503 Backend.max_conn
+      # reached) the whole matrix downloading them at once. The cache is saved
+      # right after the download, before any test writes into the directory.
+      - name: Restore test kernels
+        id: test-kernels
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test-kernels
+          key: test-kernels-${{ runner.os }}-${{ hashFiles('src/spiceypy/tests/gettestkernels.py') }}-${{ env.TEST_KERNEL_CACHE }}
+      - name: Download test kernels
+        if: steps.test-kernels.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          spiceypy_test_kernel_dir: ${{ github.workspace }}/test-kernels
+        run: |
+          mkdir -p test-kernels
+          python -I -c "import sys; sys.path.insert(0, 'src/spiceypy/tests'); import gettestkernels; gettestkernels.download_kernels()"
+      - name: Save test kernels
+        if: steps.test-kernels.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test-kernels
+          key: ${{ steps.test-kernels.outputs.cache-primary-key }}
       - name: Test 🧪 with coverage 📈
         shell: bash
+        env:
+          spiceypy_test_kernel_dir: ${{ github.workspace }}/test-kernels
+          spiceypy_do_not_remove_kernels: 1
         run: |
           coverage run --source spiceypy -m pytest --pyargs spiceypy --benchmark-disable
           # look for .coverage file

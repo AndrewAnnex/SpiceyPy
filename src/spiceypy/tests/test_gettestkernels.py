@@ -38,20 +38,20 @@ from spiceypy.tests.gettestkernels import (
 def test_gettestkernels():
     # Force exceptions in gettestkernels.py to get complete coverage there
     # To complete code coverage in spiceypy.tests.gettestkernels.py
-    with pytest.raises(BaseException):
-        # Generate .HTTPError, return BaseException
+    with pytest.raises(RuntimeError):
+        # Generate .HTTPError, raise RuntimeError
         attempt_download(
             "https://naif.jpl.nasa.gov/404", "httperror.txt", "httperror.txt", 1
         )
-    with pytest.raises(BaseException):
-        # Generate .URLError, return BaseException
+    with pytest.raises(RuntimeError):
+        # Generate .URLError, raise RuntimeError
         attempt_download(
             "https://no_such_host.naif.jpl.nasa.gov/404",
             "urlerror.txt",
             "urlerror.txt",
             1,
         )
-    with pytest.raises(BaseException):
+    with pytest.raises(RuntimeError):
         # download a file with an incorrect hash
         attempt_download(
             CoreKernels.lsk_url,
