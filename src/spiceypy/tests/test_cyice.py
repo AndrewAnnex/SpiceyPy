@@ -34,6 +34,7 @@ from spiceypy.utils.exceptions import (
     SpicePOINTNOTINSEGMENT,
     SpicePOINTNOTONSURFACE,
     SpiceSTRINGTOOSHORT,
+    SpiceTYPEMISMATCH,
     SpiceVALUEOUTOFRANGE,
 )
 from spiceypy.tests.gettestkernels import (
@@ -1268,12 +1269,12 @@ dla_input_calls = [
         pytest.param(lambda d: bytes(d), TypeError, id="bytes"),
         pytest.param(lambda d: d.bwdptr, TypeError, id="int"),
         pytest.param(lambda d: spice.stypes.SpiceDSKDescr(), TypeError, id="dskdescr"),
-        pytest.param(lambda d: _LongerDLADescr(), TypeError, id="subclass"),
+        pytest.param(lambda d: _LongerDLADescr(), TypeError, id="subclass-fields"),
     ],
 )
 def test_dla_descriptor_inputs_checked(call, bad, error, phobos_dla):
-    # only the exact ctypes SpiceDLADescr, whose size cyice checks on import,
-    # is handed to CSPICE; a subclass could add fields
+    # only a ctypes SpiceDLADescr, whose size cyice checks on import, is handed
+    # to CSPICE; a subclass that adds fields is refused
     handle, dladsc = phobos_dla
     with pytest.raises(error):
         call(handle, bad(dladsc))
@@ -1407,3 +1408,75 @@ def test_hand_built_descriptors_match_dskxsi_output(load_phobos_dsk):
         _stop=1577880069.1839132,
     )
     assert bytes(dskdsc) == bytes(built)
+
+
+coverage_calls = [
+    pytest.param(cyice.spkcov, (CoreKernels.spk, 1), id="spkcov"),
+    pytest.param(cyice.pckcov, (ExtraKernels.earthHighPerPck, 3000), id="pckcov"),
+    pytest.param(
+        cyice.ckcov,
+        (CassiniKernels.cassCk, -82000, False, "INTERVAL", 0.0, "SCLK"),
+        id="ckcov",
+    ),
+]
+
+
+@pytest.mark.parametrize("func, args", coverage_calls)
+def test_coverage_window_unioned_in_place(func, args):
+    # as in the ctypes API, a cover cell passed in is updated in place, keeping
+    # what it held, and returned; a ctypes window function reads it afterwards
+    spice.furnsh(CassiniKernels.cassSclk)
+    cover = spice.cell_double(20)
+    spice.wninsd(0.0, 1.0, cover)
+    assert func(*args, cover) is cover
+    expected = spice.wnunid(getattr(spice, func.__name__)(*args), spice.cell_double(20))
+    spice.wninsd(0.0, 1.0, expected)
+    assert list(cover) == list(expected)
+    assert spice.wncard(cover) == spice.wncard(expected)
+
+
+@pytest.mark.parametrize(
+    "func, args",
+    [
+        pytest.param(cyice.spkobj, (CoreKernels.spk,), id="spkobj"),
+        pytest.param(cyice.ckobj, (CassiniKernels.cassCk,), id="ckobj"),
+        pytest.param(cyice.pckfrm, (ExtraKernels.earthHighPerPck,), id="pckfrm"),
+        pytest.param(cyice.dskobj, (ExtraKernels.phobosDsk,), id="dskobj"),
+        pytest.param(cyice.dsksrf, (ExtraKernels.phobosDsk, 401), id="dsksrf"),
+    ],
+)
+def test_id_set_added_to_in_place(func, args):
+    # ID codes are added to a passed int cell, kept a sorted set, and returned
+    ids = spice.cell_int(100)
+    spice.insrti(-1, ids)
+    assert func(*args, ids) is ids
+    expected = getattr(spice, func.__name__)(*args)
+    assert list(ids) == sorted({-1, *expected})
+
+
+class _LongerSpiceCell(spice.stypes.SpiceCell):
+    _fields_ = [("extra", ctypes.c_int)]
+
+
+@pytest.mark.parametrize(
+    "make_cover, error",
+    [
+        pytest.param(lambda: [], TypeError, id="list"),
+        pytest.param(lambda: spice.stypes.SpiceDLADescr(), TypeError, id="dladescr"),
+        pytest.param(lambda: _LongerSpiceCell(), TypeError, id="subclass-fields"),
+        pytest.param(lambda: spice.cell_int(10), SpiceTYPEMISMATCH, id="int-cell"),
+    ],
+)
+def test_cell_inputs_checked(make_cover, error):
+    # anything but a ctypes SpiceCell is refused before CSPICE is called; for a
+    # cell of the wrong type, CSPICE signals its own error. A too small cell is
+    # left out: spkcov_c signals SPICE(WINDOWEXCESS) with the SPK still open
+    with pytest.raises(error):
+        cyice.spkcov(CoreKernels.spk, 1, make_cover())
+    spice.reset()
+
+
+def test_cell_subclass_input():
+    # the support_types Cell_Double subclass adds no fields, so it is accepted
+    cover = cyice.spkcov(CoreKernels.spk, 1, spice.stypes.Cell_Double(10))
+    assert list(cover) == list(spice.spkcov(CoreKernels.spk, 1))

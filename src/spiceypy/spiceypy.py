@@ -3672,7 +3672,7 @@ def dskn02(handle: int, dladsc: SpiceDLADescr, plid: int) -> ndarray:
 
 
 @spice_error_check
-def dskobj(dsk: str) -> SpiceCell:
+def dskobj(dsk: str, bodids: Optional[SpiceCell] = None) -> SpiceCell:
     """
     Find the set of body ID codes of all objects for which
     topographic data are provided in a specified DSK file.
@@ -3680,10 +3680,15 @@ def dskobj(dsk: str) -> SpiceCell:
     https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskobj_c.html
 
     :param dsk: Name of DSK file.
+    :param bodids: Optional Spice Int Cell.
     :return: Set of ID codes of objects in DSK file.
     """
     dsk = stypes.string_to_char_p(dsk)
-    bodids = stypes.SPICEINT_CELL(10000)
+    if bodids is None:
+        bodids = stypes.SPICEINT_CELL(10000)
+    else:
+        assert isinstance(bodids, stypes.SpiceCell)
+        assert bodids.is_int()
     libspice.dskobj_c(dsk, ctypes.byref(bodids))
     return bodids
 
@@ -3770,7 +3775,7 @@ def dskrb2(
 
 
 @spice_error_check
-def dsksrf(dsk: str, bodyid: int) -> SpiceCell:
+def dsksrf(dsk: str, bodyid: int, srfids: Optional[SpiceCell] = None) -> SpiceCell:
     """
     Find the set of surface ID codes for all surfaces associated with
     a given body in a specified DSK file.
@@ -3779,11 +3784,16 @@ def dsksrf(dsk: str, bodyid: int) -> SpiceCell:
 
     :param dsk: Name of DSK file.
     :param bodyid: Integer body ID code.
+    :param srfids: Optional Spice Int Cell.
     :return: Set of ID codes of surfaces in DSK file.
     """
     dsk = stypes.string_to_char_p(dsk)
     bodyid = ctypes.c_int(bodyid)
-    srfids = stypes.SPICEINT_CELL(10000)
+    if srfids is None:
+        srfids = stypes.SPICEINT_CELL(10000)
+    else:
+        assert isinstance(srfids, stypes.SpiceCell)
+        assert srfids.is_int()
     libspice.dsksrf_c(dsk, bodyid, ctypes.byref(srfids))
     return srfids
 
@@ -10363,7 +10373,7 @@ def pckcov(pck: str, idcode: int, cover: Optional[SpiceCell] = None) -> SpiceCel
 
 
 @spice_error_check
-def pckfrm(pck: str, ids: SpiceCell) -> None:
+def pckfrm(pck: str, ids: Optional[SpiceCell] = None) -> SpiceCell:
     """
     Find the set of reference frame class ID codes of all frames
     in a specified binary PCK file.
@@ -10371,12 +10381,17 @@ def pckfrm(pck: str, ids: SpiceCell) -> None:
     https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/pckfrm_c.html
 
     :param pck: Name of PCK file.
-    :param ids: Set of frame class ID codes of frames in PCK file.
+    :param ids: Optional Spice Int Cell.
+    :return: Set of frame class ID codes of frames in PCK file.
     """
     pck = stypes.string_to_char_p(pck)
-    assert isinstance(ids, stypes.SpiceCell)
-    assert ids.dtype == 2
+    if ids is None:
+        ids = stypes.SPICEINT_CELL(1000)
+    else:
+        assert isinstance(ids, stypes.SpiceCell)
+        assert ids.is_int()
     libspice.pckfrm_c(pck, ctypes.byref(ids))
+    return ids
 
 
 @spice_error_check

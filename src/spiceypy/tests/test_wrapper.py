@@ -2110,6 +2110,15 @@ def test_dskobj_dsksrf():
     assert 401 in bodyids
     srfids = spice.dsksrf(ExtraKernels.phobosDsk, 401)
     assert 401 in srfids
+    # a passed cell is added to and returned
+    bodyids = spice.cell_int(10)
+    spice.insrti(-1, bodyids)
+    assert spice.dskobj(ExtraKernels.phobosDsk, bodyids) is bodyids
+    assert list(bodyids) == [-1, 401]
+    srfids = spice.cell_int(10)
+    spice.insrti(-1, srfids)
+    assert spice.dsksrf(ExtraKernels.phobosDsk, 401, srfids) is srfids
+    assert list(srfids) == [-1, 401]
     spice.reset()
 
 
@@ -6435,8 +6444,10 @@ def test_pckcov():
 
 def test_pckfrm():
     ids = spice.cell_int(1000)
-    spice.pckfrm(ExtraKernels.earthHighPerPck, ids)
+    assert spice.pckfrm(ExtraKernels.earthHighPerPck, ids) is ids
     assert ids[0] == 3000
+    # Checks for defaults
+    assert list(spice.pckfrm(ExtraKernels.earthHighPerPck)) == [3000]
 
 
 def test_pcklof():

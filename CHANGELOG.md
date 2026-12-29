@@ -11,8 +11,10 @@ and this project tries to adhere to [Semantic Versioning](http://semver.org/).
  - cyice wrappers for cidfrm, cnmfrm and pxfrm2 (scalar and vectorized), and bodfnd, getfov and getfvn
  - cyice wrappers for srfc2s, srfcss, srfs2c, srfscc, latsrf, srfnrm and dskxv. dskxv returns its found flags as a uint8 array like the other cyice found outputs
  - cyice wrappers for dskz02, dskp02, dskv02 and dskxsi. They take and return the same ctypes SpiceDLADescr and SpiceDSKDescr descriptors as the ctypes functions, so descriptors pass freely between the two. dskv02 returns only the `n` vertices CSPICE wrote, rather than all `room` rows as the ctypes version does
+ - cyice wrappers for spkobj, spkcov, ckobj, ckcov, pckfrm, pckcov, dskobj and dsksrf. Like the ctypes functions, they take and return ctypes SpiceCells, which CSPICE updates in place, so cells pass freely between the two
 
 ### Changed
+ - pckfrm, dskobj and dsksrf take an optional output cell and return it, like spkobj and spkcov. pckfrm's `ids` cell is now optional (a new 1000-element int cell by default) and pckfrm returns it rather than None; dskobj and dsksrf add to a passed cell rather than always creating a new 10000-element one
  - cyice string `_v` functions (str2et_v, utc2et_v, scencd_v, scs2e_v, bodn2c_v inputs; etcal_v, et2utc_v, et2lst_v, timout_v, sce2s_v, scdecd_v, bodc2n_v, gcpool outputs) convert between NumPy string arrays and C buffers directly instead of through np.char.encode, per-element Python objects and np.char.rstrip/astype; they were slower than looping the `_s` functions and are now faster (up to ~4x for bodn2c_v and bodc2n_v, ~11x for gcpool). The string-input loops also release the GIL. Results and output dtypes are unchanged
 
 ### Fixed

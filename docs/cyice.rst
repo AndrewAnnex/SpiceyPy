@@ -249,6 +249,14 @@ The third phase will add functions from the NAIF "Most Used CSPICE APIs" list th
    * dskp02
    * dskv02
    * dskxsi
+   * spkobj
+   * spkcov
+   * ckobj
+   * ckcov
+   * pckfrm
+   * pckcov
+   * dskobj
+   * dsksrf
 
 
 Benchmarks
