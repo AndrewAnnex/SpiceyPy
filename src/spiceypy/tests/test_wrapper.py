@@ -71,11 +71,12 @@ def setup_module(module):
     download_kernels()
 
 
-@pytest.mark.skipif(
-    not IS_PYODIDE, reason="writing to file system not supported on Pyodide"
-)
 def test_cspice_flavor():
-    assert spice.cspice_flavor in {0, 1, 2}
+    # only the Emscripten build of CSPICE defines the flavor symbol
+    if IS_PYODIDE:
+        assert spice.cspice_flavor in {0, 1, 2}
+    else:
+        assert spice.cspice_flavor is None
 
 
 def test_appndc():
@@ -342,6 +343,10 @@ def test_bodvcd():
     assert dim == 3
     expected = np.array([6378.140, 6378.140, 6356.755])
     np.testing.assert_array_almost_equal(expected, values, decimal=1)
+    # only the dim values found are returned, not all maxn
+    dim, values = spice.bodvcd(399, "RADII", 10)
+    assert dim == 3
+    np.testing.assert_array_almost_equal(expected, values, decimal=1)
 
 
 def test_bodvrd():
@@ -349,6 +354,10 @@ def test_bodvrd():
     dim, values = spice.bodvrd("EARTH", "RADII", 3)
     assert dim == 3
     expected = np.array([6378.140, 6378.140, 6356.755])
+    np.testing.assert_array_almost_equal(expected, values, decimal=1)
+    # only the dim values found are returned, not all maxn
+    dim, values = spice.bodvrd("EARTH", "RADII", 10)
+    assert dim == 3
     np.testing.assert_array_almost_equal(expected, values, decimal=1)
 
 

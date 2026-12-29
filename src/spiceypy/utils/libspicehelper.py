@@ -28,6 +28,7 @@ from ctypes import (
     CDLL,
     POINTER,
     c_int,
+    c_uint8,
     c_double,
     c_char,
     c_char_p,
@@ -191,10 +192,11 @@ c_int_p = stypes.c_int_p
 
 __author__ = "AndrewAnnex"
 
-# get the cspice_flavor if present
+# get the cspice_flavor if present; only the Emscripten (Pyodide) build of
+# CSPICE defines it, as a const uint8_t, so it must be read as one byte
 cspice_flavor = None
 if hasattr(libspice, "cspice_flavor"):
-    cspice_flavor = c_int.in_dll(libspice, "cspice_flavor").value
+    cspice_flavor = c_uint8.in_dll(libspice, "cspice_flavor").value
 
 # ######################################################################################################################
 # A

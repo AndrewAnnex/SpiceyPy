@@ -7,7 +7,7 @@ and this project tries to adhere to [Semantic Versioning](http://semver.org/).
 ## [Unreleased]
 
 ### Added
- - cyice wrappers for bodc2n and bodn2c (scalar and vectorized), and bodvrd, gcpool, gdpool and gipool. bodvrd returns only the `dim` values CSPICE wrote, rather than all `maxn` slots as the ctypes version does, and gcpool returns a NumPy string array like the other cyice string outputs rather than a list
+ - cyice wrappers for bodc2n and bodn2c (scalar and vectorized), and bodvrd, gcpool, gdpool and gipool. bodvrd returns only the `dim` values CSPICE wrote, and gcpool returns a NumPy string array like the other cyice string outputs rather than a list
  - cyice wrappers for cidfrm, cnmfrm and pxfrm2 (scalar and vectorized), and bodfnd, getfov and getfvn
  - cyice wrappers for srfc2s, srfcss, srfs2c, srfscc, latsrf, srfnrm and dskxv. dskxv returns its found flags as a uint8 array like the other cyice found outputs
  - cyice wrappers for dskz02, dskp02, dskv02 and dskxsi. They take and return the same ctypes SpiceDLADescr and SpiceDSKDescr descriptors as the ctypes functions, so descriptors pass freely between the two. dskv02 returns only the `n` vertices CSPICE wrote, rather than all `room` rows as the ctypes version does
@@ -15,9 +15,11 @@ and this project tries to adhere to [Semantic Versioning](http://semver.org/).
 
 ### Changed
  - pckfrm, dskobj and dsksrf take an optional output cell and return it, like spkobj and spkcov. pckfrm's `ids` cell is now optional (a new 1000-element int cell by default) and pckfrm returns it rather than None; dskobj and dsksrf add to a passed cell rather than always creating a new 10000-element one
+ - bodvrd and bodvcd return only the `dim` values found, like gdpool and the cyice bodvrd, rather than all `maxn` slots padded with zeros
  - cyice string `_v` functions (str2et_v, utc2et_v, scencd_v, scs2e_v, bodn2c_v inputs; etcal_v, et2utc_v, et2lst_v, timout_v, sce2s_v, scdecd_v, bodc2n_v, gcpool outputs) convert between NumPy string arrays and C buffers directly instead of through np.char.encode, per-element Python objects and np.char.rstrip/astype; they were slower than looping the `_s` functions and are now faster (up to ~4x for bodn2c_v and bodc2n_v, ~11x for gcpool). The string-input loops also release the GIL. Results and output dtypes are unchanged
 
 ### Fixed
+ - cspice_flavor was read as a 4-byte int, but CSPICE defines it as a 1-byte uint8_t, so the 3 bytes after it were read too; it is now read as one byte
  - cyice getelm_s and getelm_v passed CSPICE a buffer sized from the input, but getelm_c always reads two lines; fewer than two lines were read out of bounds. Exactly one pair of lines is now required, and getelm_v checks that frstyr and lines have matching lengths, fixes #596
  - cyice str2et_v, utc2et_v and scs2e_v took a char pointer from a temporary np.bytes_ element that was freed before the CSPICE call read it (use-after-free with byte-string arrays)
  - cyice getmsg and qcktrc read an uninitialized, possibly unterminated buffer when CSPICE left it unwritten (a length of 1, or an empty or invalid getmsg option); lengths below 2 now raise ValueError and the buffer is zero-filled

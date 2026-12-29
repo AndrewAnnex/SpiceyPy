@@ -11,6 +11,10 @@ env:
   MIRROR_BASE: https://raw.githubusercontent.com/AndrewAnnex/cspice-release-mirror/refs/heads/main/artifacts
   # bump to invalidate the cached CSPICE mirror archive
   CSPICE_CACHE: 0
+  # bump to invalidate the cached test kernels (the cache key also changes
+  # whenever gettestkernels.py, which pins every kernel URL and md5, changes);
+  # keep in sync with ci-build.yml, which shares the same cache
+  TEST_KERNEL_CACHE: 0
 
 jobs:
   build_sdist:
@@ -134,7 +138,30 @@ jobs:
           for /f %%f in ('dir /b dist\*.tar.gz') do (
             uv pip install dist\%%f --no-build-isolation -v
           )
+      - name: Restore test kernels
+        id: test-kernels
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test-kernels
+          key: test-kernels-${{ runner.os }}-${{ hashFiles('src/spiceypy/tests/gettestkernels.py') }}-${{ env.TEST_KERNEL_CACHE }}
+      - name: Download test kernels
+        if: steps.test-kernels.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          spiceypy_test_kernel_dir: ${{ github.workspace }}/test-kernels
+        run: |
+          mkdir -p test-kernels
+          python -I -c "import sys; sys.path.insert(0, 'src/spiceypy/tests'); import gettestkernels; gettestkernels.download_kernels()"
+      - name: Save test kernels
+        if: steps.test-kernels.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test-kernels
+          key: ${{ steps.test-kernels.outputs.cache-primary-key }}
       - name: Test 🧪 with coverage 📈
+        env:
+          spiceypy_test_kernel_dir: ${{ github.workspace }}/test-kernels
+          spiceypy_do_not_remove_kernels: 1
         run: |
           coverage run --source spiceypy -m pytest --pyargs spiceypy --benchmark-disable
       - name: Upload 🆙 coverage 📈 report to codecov
@@ -261,9 +288,35 @@ jobs:
       - name: Install dependencies
         run: |
           uv pip install --group devwheel
+      - name: Restore test kernels
+        id: test-kernels
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test-kernels
+          key: test-kernels-${{ runner.os }}-${{ hashFiles('src/spiceypy/tests/gettestkernels.py') }}-${{ env.TEST_KERNEL_CACHE }}
+      - name: Download test kernels
+        if: steps.test-kernels.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          spiceypy_test_kernel_dir: ${{ github.workspace }}/test-kernels
+        run: |
+          mkdir -p test-kernels
+          python -I -c "import sys; sys.path.insert(0, 'src/spiceypy/tests'); import gettestkernels; gettestkernels.download_kernels()"
+      - name: Save test kernels
+        if: steps.test-kernels.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test-kernels
+          key: ${{ steps.test-kernels.outputs.cache-primary-key }}
       - name: Build wheels for SpiceyPy 🌶️ 🥧
         uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
         env:
+          # the wheel tests use the cached kernels. macOS, Windows and Pyodide
+          # test on the host and inherit these two from this step; Linux tests in
+          # the manylinux container, which gets a copy of the checkout at /project
+          spiceypy_test_kernel_dir: ${{ github.workspace }}/test-kernels
+          spiceypy_do_not_remove_kernels: 1
+          CIBW_TEST_ENVIRONMENT_LINUX: spiceypy_test_kernel_dir=/project/test-kernels spiceypy_do_not_remove_kernels=1
           CIBW_PLATFORM: ${{ matrix.platform || 'auto' }}
           CIBW_ARCHS: ${{ matrix.arch }}
           CMAKE_BUILD_PARALLEL_LEVEL: 4
