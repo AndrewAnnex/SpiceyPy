@@ -70,6 +70,7 @@ docs/.jupyterlite.doit.db
 *.egg-info*
 .coverage
 .coverage/
+coverage-pyodide.xml
 dist/
 build/
 .cache/

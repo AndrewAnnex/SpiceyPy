@@ -95,6 +95,7 @@ devwheel = [
 # there and can drag in packages that don't import under Emscripten
 devwheelpyodide = [
     {include-group = "test"},
+    {include-group = "coverage"},
     "pytest-randomly",
     "pyodide-http",
     "requests"
@@ -266,7 +267,12 @@ before-test = [
   "echo 'auditwheel exports results:'",
   "pyodide auditwheel exports --show-type {wheel}"
 ]
-test-command = "python -m pytest -s -vvv --pyargs spiceypy --benchmark-disable"
+# the tests run from a temporary directory, so the report is written into the
+# project, where the workflow uploads it
+test-command = [
+    "python -m coverage run --source spiceypy -m pytest -s -vvv --pyargs spiceypy --benchmark-disable",
+    "python -m coverage xml --rcfile={project}/pyproject.toml -o {project}/coverage-pyodide.xml",
+]
 # pyodide-version is left to cibuildwheel's default: every 314.0.x release shares
 # CPython 3.14.2 and Emscripten 5.0.3, so wheels stay loadable by the older 314.0.x
 # runtimes bundled with PyScript (docs) and jupyterlite's pyodide-kernel

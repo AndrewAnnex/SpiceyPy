@@ -127,6 +127,14 @@ jobs:
           CIBW_TEST_ENVIRONMENT: spiceypy_test_kernel_dir=${{ github.workspace }}/test-kernels spiceypy_do_not_remove_kernels=1
           CMAKE_BUILD_PARALLEL_LEVEL: 4
           SKBUILD_BUILD_VERBOSE: "true"
+      # the Pyodide test-command in pyproject.toml writes this report
+      - name: Upload 🆙 coverage 📈 report to codecov
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          files: coverage-pyodide.xml
+          fail_ci_if_error: false
+          verbose: true
+          use_oidc: true
   test-conda:
     name: Test SpiceyPy Conda install
     runs-on: 'ubuntu-latest'
