@@ -12,6 +12,7 @@ and this project tries to adhere to [Semantic Versioning](http://semver.org/).
  - cyice wrappers for srfc2s, srfcss, srfs2c, srfscc, latsrf, srfnrm and dskxv. dskxv returns its found flags as a uint8 array like the other cyice found outputs
  - cyice wrappers for dskz02, dskp02, dskv02 and dskxsi. They take and return the same ctypes SpiceDLADescr and SpiceDSKDescr descriptors as the ctypes functions, so descriptors pass freely between the two. dskv02 returns only the `n` vertices CSPICE wrote, rather than all `room` rows as the ctypes version does
  - cyice wrappers for spkobj, spkcov, ckobj, ckcov, pckfrm, pckcov, dskobj and dsksrf. Like the ctypes functions, they take and return ctypes SpiceCells, which CSPICE updates in place, so cells pass freely between the two
+ - cyice wrappers for the geometry finder searches gfdist, gfilum, gfoclt, gfpa, gfposc, gfrfov, gfrr, gfsep, gfsntc, gfsubc and gftfov. Like the ctypes functions, they take the confinement window and an optional result window as ctypes SpiceCells and return the result window, which CSPICE empties and refills
 
 ### Changed
  - pckfrm, dskobj and dsksrf take an optional output cell and return it, like spkobj and spkcov. pckfrm's `ids` cell is now optional (a new 1000-element int cell by default) and pckfrm returns it rather than None; dskobj and dsksrf add to a passed cell rather than always creating a new 10000-element one

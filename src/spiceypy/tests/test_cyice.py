@@ -36,6 +36,7 @@ from spiceypy.utils.exceptions import (
     SpiceSTRINGTOOSHORT,
     SpiceTYPEMISMATCH,
     SpiceVALUEOUTOFRANGE,
+    SpiceWINDOWEXCESS,
 )
 from spiceypy.tests.gettestkernels import (
     download_kernels,
@@ -1480,3 +1481,66 @@ def test_cell_subclass_input():
     # the support_types Cell_Double subclass adds no fields, so it is accepted
     cover = cyice.spkcov(CoreKernels.spk, 1, spice.stypes.Cell_Double(10))
     assert list(cover) == list(spice.spkcov(CoreKernels.spk, 1))
+
+
+# the gfdist search of the ctypes test_gfdist: 2007 JAN 01 to APR 01 TDB
+gfdist_args = ("moon", "none", "earth", ">", 400000.0, 0.0, 86400.0, 1000)
+gfdist_span = (220881600.0, 228657600.0)
+
+
+def test_gf_result_emptied_and_refilled(load_core_kernels):
+    # unlike the coverage functions, a GF search empties a result window passed
+    # in before filling it, and returns it
+    cnfine = spice.cell_double(2)
+    spice.wninsd(*gfdist_span, cnfine)
+    result = spice.cell_double(20)
+    spice.wninsd(0.0, 1.0, result)
+    assert cyice.gfdist(*gfdist_args, cnfine, result) is result
+    assert list(result) == list(spice.gfdist(*gfdist_args, cnfine))
+    assert list(cnfine) == list(gfdist_span)
+
+
+@pytest.mark.parametrize(
+    "make_cnfine, make_result, error",
+    [
+        pytest.param(lambda: [], None, TypeError, id="cnfine-list"),
+        pytest.param(lambda: spice.cell_int(2), None, SpiceTYPEMISMATCH, id="cnfine-int-cell"),
+        pytest.param(None, lambda: spice.cell_int(20), SpiceTYPEMISMATCH, id="result-int-cell"),
+        pytest.param(None, lambda: spice.cell_double(2), SpiceWINDOWEXCESS, id="result-too-small"),
+    ],
+)
+def test_gf_windows_checked(load_core_kernels, make_cnfine, make_result, error):
+    # the confinement window must be a double cell, and a result window one
+    # with room for every interval found; None stands for a valid window
+    if make_cnfine is None:
+        cnfine = spice.cell_double(2)
+        spice.wninsd(*gfdist_span, cnfine)
+    else:
+        cnfine = make_cnfine()
+    result = None if make_result is None else make_result()
+    with pytest.raises(error):
+        cyice.gfdist(*gfdist_args, cnfine, result)
+
+
+@pytest.mark.parametrize(
+    "func, args",
+    [
+        pytest.param(
+            cyice.gfilum,
+            ("Ellipsoid", "INCIDENCE", "Mars", "Sun", "iau_mars", "CN+S", "PHOBOS", [1.0, 0.0], "<", 1.0, 0.0, 60.0, 100),
+            id="gfilum",
+        ),
+        pytest.param(cyice.gfrfov, ("CASSINI_ISS_WAC", [1.0, 0.0], "J2000", "NONE", "Cassini", 10.0), id="gfrfov"),
+        pytest.param(
+            cyice.gfsntc,
+            ("EARTH", "IAU_EARTH", "Ellipsoid", "NONE", "SUN", "J2000", [1.0, 0.0], "LATITUDINAL", "LATITUDE", "=", 0.0, 0.0, 60.0, 100),
+            id="gfsntc",
+        ),
+    ],
+)
+def test_gf_vector_input_checked(func, args):
+    # a 3-vector input of the wrong length is refused before CSPICE reads it
+    cnfine = spice.cell_double(2)
+    spice.wninsd(*gfdist_span, cnfine)
+    with pytest.raises(ValueError, match="3 elements"):
+        func(*args, cnfine)

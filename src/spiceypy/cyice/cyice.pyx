@@ -3718,6 +3718,673 @@ cpdef str getmsg(
         free(c_msgstr)
 
 
+def gfdist(
+    const char* target,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Return the time window over which a specified constraint on
+    observer-target distance is met.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfdist_c.html
+
+    :param target: Name of the target body.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param relate: Relational operator.
+    :param refval: Reference value in km.
+    :param adjust: Adjustment value for absolute extrema searches in km.
+    :param step: Step size used for locating extrema and roots in TDB seconds.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfdist_c(
+            target,
+            abcorr,
+            obsrvr,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+@boundscheck(False)
+@wraparound(False)
+def gfilum(
+    const char* method,
+    const char* angtyp,
+    const char* target,
+    const char* illumn,
+    const char* fixref,
+    const char* abcorr,
+    const char* obsrvr,
+    spoint: Vector,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Return the time window over which a specified constraint on
+    the observed phase, solar incidence, or emission angle at
+    a specifed target body surface point is met.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfilum_c.html
+
+    :param method: Shape model used to represent the surface of the target body.
+    :param angtyp: The type of illumination angle for which a search is to be performed.
+    :param target: Name of a target body.
+    :param illumn: Name of the illumination source.
+    :param fixref: Name of the body-fixed, body-centered reference frame associated with the target body.
+    :param abcorr: The aberration corrections to be applied.
+    :param obsrvr: Name of an observing body.
+    :param spoint: Body-fixed coordinates of a target surface point.
+    :param relate: Relational operator used to define a constraint on a specified illumination angle.
+    :param refval: Reference value used with 'relate' to define an equality or inequality to be satisfied by the specified illumination angle.
+    :param adjust: Parameter used to modify searches for absolute extrema.
+    :param step: Step size to be used in the search.
+    :param nintvls: Number of intervals that can be accommodated by each of the dynamically allocated workspace windows used internally by this routine.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef const np.double_t[::1] c_spoint = _as_double_array(spoint, 1)
+    _check_dim(c_spoint.shape[0], 3, "spoint")
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfilum_c(
+            method,
+            angtyp,
+            target,
+            illumn,
+            fixref,
+            abcorr,
+            obsrvr,
+            &c_spoint[0],
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gfoclt(
+    const char* occtyp,
+    const char* front,
+    const char* fshape,
+    const char* fframe,
+    const char* back,
+    const char* bshape,
+    const char* bframe,
+    const char* abcorr,
+    const char* obsrvr,
+    double step,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals when an observer sees one target
+    occulted by, or in transit across, another.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfoclt_c.html
+
+    :param occtyp: Type of occultation.
+    :param front: Name of body occulting the other.
+    :param fshape: Type of shape model used for front body.
+    :param fframe: Body-fixed, body-centered frame for front body.
+    :param back: Name of body occulted by the other.
+    :param bshape: Type of shape model used for back body.
+    :param bframe: Body-fixed, body-centered frame for back body.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param step: Step size in seconds for finding occultation events.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    with nogil:
+        gfoclt_c(
+            occtyp,
+            front,
+            fshape,
+            fframe,
+            back,
+            bshape,
+            bframe,
+            abcorr,
+            obsrvr,
+            step,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gfpa(
+    const char* target,
+    const char* illmin,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals for which a specified constraint
+    on the phase angle between an illumination source, a target,
+    and observer body centers is met.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfpa_c.html
+
+    :param target: Name of the target body.
+    :param illmin: Name of the illuminating body.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param relate: Relational operator.
+    :param refval: Reference value.
+    :param adjust: Adjustment value for absolute extrema searches.
+    :param step: Step size used for locating extrema and roots.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfpa_c(
+            target,
+            illmin,
+            abcorr,
+            obsrvr,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gfposc(
+    const char* target,
+    const char* inframe,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* crdsys,
+    const char* coord,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals for which a coordinate of an
+    observer-target position vector satisfies a numerical constraint.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfposc_c.html
+
+    :param target: Name of the target body.
+    :param inframe: Name of the reference frame for coordinate calculations.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param crdsys: Name of the coordinate system containing COORD
+    :param coord: Name of the coordinate of interest
+    :param relate: Relational operator.
+    :param refval: Reference value.
+    :param adjust: Adjustment value for absolute extrema searches.
+    :param step: Step size used for locating extrema and roots.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfposc_c(
+            target,
+            inframe,
+            abcorr,
+            obsrvr,
+            crdsys,
+            coord,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+@boundscheck(False)
+@wraparound(False)
+def gfrfov(
+    const char* inst,
+    raydir: Vector,
+    const char* rframe,
+    const char* abcorr,
+    const char* obsrvr,
+    double step,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals when a specified ray intersects the
+    space bounded by the field-of-view (FOV) of a specified
+    instrument.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfrfov_c.html
+
+    :param inst: Name of the instrument.
+    :param raydir: Ray's direction vector.
+    :param rframe: Reference frame of ray's direction vector.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param step: Step size in seconds for finding FOV events.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef const np.double_t[::1] c_raydir = _as_double_array(raydir, 1)
+    _check_dim(c_raydir.shape[0], 3, "raydir")
+    with nogil:
+        gfrfov_c(
+            inst,
+            &c_raydir[0],
+            rframe,
+            abcorr,
+            obsrvr,
+            step,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gfrr(
+    const char* target,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals for which a specified constraint
+    on the observer-target range rate is met.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfrr_c.html
+
+    :param target: Name of the target body.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param relate: Relational operator.
+    :param refval: Reference value.
+    :param adjust: Adjustment value for absolute extrema searches.
+    :param step: Step size used for locating extrema and roots.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfrr_c(
+            target,
+            abcorr,
+            obsrvr,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gfsep(
+    const char* targ1,
+    const char* shape1,
+    const char* inframe1,
+    const char* targ2,
+    const char* shape2,
+    const char* inframe2,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals when the angular separation between
+    the position vectors of two target bodies relative to an observer
+    satisfies a numerical relationship.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfsep_c.html
+
+    :param targ1: Name of first body.
+    :param shape1: Name of shape model describing the first body.
+    :param inframe1: The body-fixed reference frame of the first body.
+    :param targ2: Name of second body.
+    :param shape2: Name of the shape model describing the second body.
+    :param inframe2: The body-fixed reference frame of the second body
+    :param abcorr: Aberration correction flag
+    :param obsrvr: Name of the observing body.
+    :param relate: Relational operator.
+    :param refval: Reference value in radians.
+    :param adjust: Absolute extremum adjustment value in radians.
+    :param step: Step size in seconds for finding angular separation events, in TDB seconds.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfsep_c(
+            targ1,
+            shape1,
+            inframe1,
+            targ2,
+            shape2,
+            inframe2,
+            abcorr,
+            obsrvr,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+@boundscheck(False)
+@wraparound(False)
+def gfsntc(
+    const char* target,
+    const char* fixref,
+    const char* method,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* dref,
+    dvec: Vector,
+    const char* crdsys,
+    const char* coord,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals for which a coordinate of an
+    surface intercept position vector satisfies a numerical constraint.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfsntc_c.html
+
+    :param target: Name of the target body.
+    :param fixref: Body fixed frame associated with the target.
+    :param method: Name of method type for surface intercept calculation.
+    :param abcorr: Aberration correction flag
+    :param obsrvr: Name of the observing body.
+    :param dref: Reference frame of direction vector of dvec.
+    :param dvec: Pointing direction vector from the observer.
+    :param crdsys: Name of the coordinate system containing COORD.
+    :param coord: Name of the coordinate of interest
+    :param relate: Relational operator.
+    :param refval: Reference value.
+    :param adjust: Absolute extremum adjustment value.
+    :param step: Step size in seconds for finding angular separation events.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef const np.double_t[::1] c_dvec = _as_double_array(dvec, 1)
+    _check_dim(c_dvec.shape[0], 3, "dvec")
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfsntc_c(
+            target,
+            fixref,
+            method,
+            abcorr,
+            obsrvr,
+            dref,
+            &c_dvec[0],
+            crdsys,
+            coord,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gfsubc(
+    const char* target,
+    const char* fixref,
+    const char* method,
+    const char* abcorr,
+    const char* obsrvr,
+    const char* crdsys,
+    const char* coord,
+    const char* relate,
+    double refval,
+    double adjust,
+    double step,
+    int nintvls,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals for which a coordinate of an
+    subpoint position vector satisfies a numerical constraint.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gfsubc_c.html
+
+    :param target: Name of the target body.
+    :param fixref: Body fixed frame associated with the target.
+    :param method: Name of method type for subpoint calculation.
+    :param abcorr: Aberration correction flag
+    :param obsrvr: Name of the observing body.
+    :param crdsys: Name of the coordinate system containing COORD.
+    :param coord: Name of the coordinate of interest
+    :param relate: Relational operator.
+    :param refval: Reference value.
+    :param adjust: Adjustment value for absolute extrema searches.
+    :param step: Step size used for locating extrema and roots.
+    :param nintvls: Workspace window interval count.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 2000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    cdef SpiceInt c_nintvls = nintvls
+    with nogil:
+        gfsubc_c(
+            target,
+            fixref,
+            method,
+            abcorr,
+            obsrvr,
+            crdsys,
+            coord,
+            relate,
+            refval,
+            adjust,
+            step,
+            c_nintvls,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+def gftfov(
+    const char* inst,
+    const char* target,
+    const char* tshape,
+    const char* tframe,
+    const char* abcorr,
+    const char* obsrvr,
+    double step,
+    cnfine: stypes.SpiceCell,
+    result: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Determine time intervals when a specified ephemeris object
+    intersects the space bounded by the field-of-view (FOV) of a
+    specified instrument.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/gftfov_c.html
+
+    :param inst: Name of the instrument.
+    :param target: Name of the target body.
+    :param tshape: Type of shape model used for target body.
+    :param tframe: Body-fixed, body-centered frame for target body.
+    :param abcorr: Aberration correction flag.
+    :param obsrvr: Name of the observing body.
+    :param step: Step size in seconds for finding FOV events.
+    :param cnfine: SPICE window to which the search is confined.
+    :param result: Window of the times found; a new double cell of 20000
+        elements if not given, else emptied and refilled.
+    :return: Window of the times found.
+    """
+    if result is None:
+        result = stypes.SPICEDOUBLE_CELL(20000)
+    cdef SpiceCell* c_cnfine = <SpiceCell*> _struct_ptr(cnfine, stypes.SpiceCell)
+    cdef SpiceCell* c_result = <SpiceCell*> _struct_ptr(result, stypes.SpiceCell)
+    with nogil:
+        gftfov_c(
+            inst,
+            target,
+            tshape,
+            tframe,
+            abcorr,
+            obsrvr,
+            step,
+            c_cnfine,
+            c_result
+        )
+    check_for_spice_error()
+    return result
+
+
+
 @cyice_found_exception_thrower
 def gipool(
     const char* name,
