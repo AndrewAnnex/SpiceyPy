@@ -367,22 +367,23 @@ cdef np.ndarray _as_surface_list(object srflst):
 
 
 # ctypes lays out Structure fields with the platform C rules, the same as the
-# CSPICE headers, so the ctypes descriptors in support_types can be handed to
+# CSPICE headers, so the ctypes structs in support_types can be handed to
 # CSPICE in place; their sizes are checked against CSPICE's structs once, here
 if (ctypes.sizeof(stypes.SpiceDLADescr) != sizeof(SpiceDLADescr)
-        or ctypes.sizeof(stypes.SpiceDSKDescr) != sizeof(SpiceDSKDescr)):
-    raise ImportError("support_types descriptor sizes do not match CSPICE's SpiceDLADescr/SpiceDSKDescr")
+        or ctypes.sizeof(stypes.SpiceDSKDescr) != sizeof(SpiceDSKDescr)
+        or ctypes.sizeof(stypes.SpiceCell) != sizeof(SpiceCell)):
+    raise ImportError("support_types struct sizes do not match CSPICE's SpiceDLADescr/SpiceDSKDescr/SpiceCell")
 
 
-cdef void* _descr_ptr(object descr, object cls) except NULL:
-    # Pointer to the struct inside a ctypes descriptor (such as a SpiceDLADescr
-    # from spiceypy.dlabfs), so CSPICE reads or writes it in place. Only the
-    # exact class is accepted, so its size is the one checked above; a
-    # subclass could add fields. The pointer is valid while the caller holds
-    # descr.
-    if type(descr) is not cls:
-        raise TypeError(f"expected a {cls.__name__}, got {type(descr).__name__}")
-    return <void*> <uintptr_t> ctypes.addressof(descr)
+cdef void* _struct_ptr(object obj, object cls) except NULL:
+    # Pointer to the struct inside a ctypes Structure (such as a SpiceDLADescr
+    # from spiceypy.dlabfs, or a SpiceCell from spiceypy.cell_int), so CSPICE
+    # reads or writes it in place. The exact class has the size checked above;
+    # a subclass (such as Cell_Int) is accepted only if it adds no fields. The
+    # pointer is valid while the caller holds obj.
+    if type(obj) is not cls and not (isinstance(obj, cls) and ctypes.sizeof(obj) == ctypes.sizeof(cls)):
+        raise TypeError(f"expected a {cls.__name__}, got {type(obj).__name__}")
+    return <void*> <uintptr_t> ctypes.addressof(obj)
 
 
 cdef inline char[:, ::1] make_char_array(np.ndarray input_array, int max_len):
@@ -1139,6 +1140,49 @@ def cidfrm(
         return cidfrm_v(cent, lenout)
 
 
+def ckcov(
+    const char* ck,
+    int idcode,
+    bint needav,
+    const char* level,
+    double tol,
+    const char* timsys,
+    cover: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the coverage window for a specified object in a specified CK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/ckcov_c.html
+
+    :param ck: Name of CK file.
+    :param idcode: ID code of object.
+    :param needav: Flag indicating whether angular velocity is needed.
+    :param level: Coverage level: (SEGMENT OR INTERVAL)
+    :param tol: Tolerance in ticks.
+    :param timsys: Time system used to represent coverage.
+    :param cover: Window giving coverage for idcode; a new double cell of
+        20000 elements if not given, else unioned with the new coverage.
+    :return: coverage window for idcode
+    """
+    if cover is None:
+        cover = stypes.SPICEDOUBLE_CELL(20000)
+    cdef SpiceCell* c_cover = <SpiceCell*> _struct_ptr(cover, stypes.SpiceCell)
+    cdef SpiceInt c_idcode = idcode
+    cdef SpiceBoolean c_needav = SPICETRUE if needav else SPICEFALSE
+    with nogil:
+        ckcov_c(
+            ck,
+            c_idcode,
+            c_needav,
+            level,
+            tol,
+            timsys,
+            c_cover
+        )
+    check_for_spice_error()
+    return cover
+
+
 @boundscheck(False)
 @wraparound(False)
 @cyice_found_exception_thrower
@@ -1401,6 +1445,29 @@ def ckgpav(
         return ckgpav_s(inst, sclkdp, tol, ref)
     else:
         return ckgpav_v(inst, sclkdp, tol, ref)
+
+
+def ckobj(
+    const char* ck,
+    out_cell: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the set of ID codes of all objects in a specified CK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/ckobj_c.html
+
+    :param ck: Name of CK file.
+    :param out_cell: Set of ID codes of objects in the file; a new int cell
+        of 1000 elements if not given, else the codes are added to it.
+    :return: Set of ID codes of objects in the file.
+    """
+    if out_cell is None:
+        out_cell = stypes.SPICEINT_CELL(1000)
+    cdef SpiceCell* c_ids = <SpiceCell*> _struct_ptr(out_cell, stypes.SpiceCell)
+    with nogil:
+        ckobj_c(ck, c_ids)
+    check_for_spice_error()
+    return out_cell
 
 
 def clight() -> float:
@@ -2102,6 +2169,32 @@ def dpr() -> float:
     return dpr_c()
 
 
+def dskobj(
+    const char* dsk,
+    bodids: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the set of body ID codes of all objects for which
+    topographic data are provided in a specified DSK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dskobj_c.html
+
+    :param dsk: Name of DSK file.
+    :param bodids: Set of ID codes of objects in the file; a new int cell of
+        10000 elements if not given, else the codes are added to it.
+    :return: Set of ID codes of objects in the file.
+    """
+    if bodids is None:
+        bodids = stypes.SPICEINT_CELL(10000)
+    cdef SpiceCell* c_bodids = <SpiceCell*> _struct_ptr(bodids, stypes.SpiceCell)
+    with nogil:
+        dskobj_c(dsk, c_bodids)
+    check_for_spice_error()
+    return bodids
+
+
+@boundscheck(False)
+@wraparound(False)
 def dskp02(
     int handle,
     dladsc: stypes.SpiceDLADescr,
@@ -2119,7 +2212,7 @@ def dskp02(
     :param room: Amount of room in output array.
     :return: Array containing plates.
     """
-    cdef const SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _descr_ptr(dladsc, stypes.SpiceDLADescr)
+    cdef const SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _struct_ptr(dladsc, stypes.SpiceDLADescr)
     cdef SpiceInt c_handle = handle
     cdef SpiceInt c_start = start
     cdef SpiceInt c_room = room
@@ -2141,6 +2234,35 @@ def dskp02(
     return p_plates[:c_n]
 
 
+def dsksrf(
+    const char* dsk,
+    int bodyid,
+    srfids: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the set of surface ID codes for all surfaces associated with
+    a given body in a specified DSK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/dsksrf_c.html
+
+    :param dsk: Name of DSK file.
+    :param bodyid: Integer body ID code.
+    :param srfids: Set of ID codes of surfaces in the file; a new int cell of
+        10000 elements if not given, else the codes are added to it.
+    :return: Set of ID codes of surfaces in the file.
+    """
+    if srfids is None:
+        srfids = stypes.SPICEINT_CELL(10000)
+    cdef SpiceCell* c_srfids = <SpiceCell*> _struct_ptr(srfids, stypes.SpiceCell)
+    cdef SpiceInt c_bodyid = bodyid
+    with nogil:
+        dsksrf_c(dsk, c_bodyid, c_srfids)
+    check_for_spice_error()
+    return srfids
+
+
+@boundscheck(False)
+@wraparound(False)
 def dskv02(
     int handle,
     dladsc: stypes.SpiceDLADescr,
@@ -2158,7 +2280,7 @@ def dskv02(
     :param room: Amount of room in output array.
     :return: Array containing vertices.
     """
-    cdef const SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _descr_ptr(dladsc, stypes.SpiceDLADescr)
+    cdef const SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _struct_ptr(dladsc, stypes.SpiceDLADescr)
     cdef SpiceInt c_handle = handle
     cdef SpiceInt c_start = start
     cdef SpiceInt c_room = room
@@ -2180,6 +2302,8 @@ def dskv02(
     return p_vrtces[:c_n]
 
 
+@boundscheck(False)
+@wraparound(False)
 @cyice_found_exception_thrower
 def dskxsi(
     pri: bool,
@@ -2236,8 +2360,8 @@ def dskxsi(
     # CSPICE writes the descriptors straight into these ctypes objects
     p_dladsc = stypes.SpiceDLADescr()
     p_dskdsc = stypes.SpiceDSKDescr()
-    cdef SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _descr_ptr(p_dladsc, stypes.SpiceDLADescr)
-    cdef SpiceDSKDescr* c_dskdsc = <SpiceDSKDescr*> _descr_ptr(p_dskdsc, stypes.SpiceDSKDescr)
+    cdef SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _struct_ptr(p_dladsc, stypes.SpiceDLADescr)
+    cdef SpiceDSKDescr* c_dskdsc = <SpiceDSKDescr*> _struct_ptr(p_dskdsc, stypes.SpiceDSKDescr)
     cdef SpiceBoolean c_found = SPICEFALSE
     with nogil:
         dskxsi_c(
@@ -2353,7 +2477,7 @@ def dskz02(
     :param dladsc: DLA descriptor.
     :return: Number of vertices, Number of plates.
     """
-    cdef const SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _descr_ptr(dladsc, stypes.SpiceDLADescr)
+    cdef const SpiceDLADescr* c_dladsc = <SpiceDLADescr*> _struct_ptr(dladsc, stypes.SpiceDLADescr)
     cdef SpiceInt c_handle = handle
     cdef SpiceInt c_nv = 0
     cdef SpiceInt c_np = 0
@@ -4574,6 +4698,8 @@ def latsph(
         return latsph_v(radius, lon, lat)
 
 
+@boundscheck(False)
+@wraparound(False)
 def latsrf(
     const char* method,
     const char* target,
@@ -5278,6 +5404,57 @@ cpdef np.ndarray[np.double_t, ndim=2, mode='c'] pgrrec_v(
             )
     check_for_spice_error()
     return p_rec
+
+
+def pckcov(
+    const char* pck,
+    int idcode,
+    cover: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the coverage window for a specified reference frame in a
+    specified binary PCK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/pckcov_c.html
+
+    :param pck: Name of PCK file.
+    :param idcode: Class ID code of PCK reference frame.
+    :param cover: Window giving coverage for idcode; a new double cell of
+        2000 elements if not given, else unioned with the new coverage.
+    :return: coverage window for idcode
+    """
+    if cover is None:
+        cover = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cover = <SpiceCell*> _struct_ptr(cover, stypes.SpiceCell)
+    cdef SpiceInt c_idcode = idcode
+    with nogil:
+        pckcov_c(pck, c_idcode, c_cover)
+    check_for_spice_error()
+    return cover
+
+
+def pckfrm(
+    const char* pck,
+    ids: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the set of reference frame class ID codes of all frames
+    in a specified binary PCK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/pckfrm_c.html
+
+    :param pck: Name of PCK file.
+    :param ids: Set of frame class ID codes of frames in the file; a new int
+        cell of 1000 elements if not given, else the codes are added to it.
+    :return: Set of frame class ID codes of frames in the file.
+    """
+    if ids is None:
+        ids = stypes.SPICEINT_CELL(1000)
+    cdef SpiceCell* c_ids = <SpiceCell*> _struct_ptr(ids, stypes.SpiceCell)
+    with nogil:
+        pckfrm_c(pck, c_ids)
+    check_for_spice_error()
+    return ids
 
 
 def pgrrec(
@@ -7439,6 +7616,33 @@ def spkapo(
         return spkapo_v(targ, et, ref, sobs, abcorr)
 
 
+def spkcov(
+    const char* spk,
+    int idcode,
+    cover: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the coverage window for a specified ephemeris object in a
+    specified SPK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/spkcov_c.html
+
+    :param spk: Name of SPK file.
+    :param idcode: ID code of ephemeris object.
+    :param cover: Window giving coverage for idcode; a new double cell of
+        2000 elements if not given, else unioned with the new coverage.
+    :return: coverage window for idcode
+    """
+    if cover is None:
+        cover = stypes.SPICEDOUBLE_CELL(2000)
+    cdef SpiceCell* c_cover = <SpiceCell*> _struct_ptr(cover, stypes.SpiceCell)
+    cdef SpiceInt c_idcode = idcode
+    with nogil:
+        spkcov_c(spk, c_idcode, c_cover)
+    check_for_spice_error()
+    return cover
+
+
 @boundscheck(False)
 @wraparound(False)
 def spkcpo_s(
@@ -8815,6 +9019,29 @@ def spkgps(
         return spkgps_v(targ, et, ref, obs)
 
 
+def spkobj(
+    const char* spk,
+    out_cell: stypes.SpiceCell | None = None
+    ) -> stypes.SpiceCell:
+    """
+    Find the set of ID codes of all objects in a specified SPK file.
+
+    https://naif.jpl.nasa.gov/pub/naif/misc/toolkit_docs_N0067/C/cspice/spkobj_c.html
+
+    :param spk: Name of SPK file.
+    :param out_cell: Set of ID codes of objects in the file; a new int cell
+        of 1000 elements if not given, else the codes are added to it.
+    :return: Set of ID codes of objects in the file.
+    """
+    if out_cell is None:
+        out_cell = stypes.SPICEINT_CELL(1000)
+    cdef SpiceCell* c_ids = <SpiceCell*> _struct_ptr(out_cell, stypes.SpiceCell)
+    with nogil:
+        spkobj_c(spk, c_ids)
+    check_for_spice_error()
+    return out_cell
+
+
 @boundscheck(False)
 @wraparound(False)
 def spkpos_s(
@@ -9641,6 +9868,8 @@ def srfcss(
         free(c_srfstr)
 
 
+@boundscheck(False)
+@wraparound(False)
 def srfnrm(
     const char* method,
     const char* target,

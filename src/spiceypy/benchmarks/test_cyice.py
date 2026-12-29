@@ -319,6 +319,22 @@ def test_cidfrm_v(function, grouped_benchmark, load_core_kernels):
     npt.assert_array_equal(frnames[:4], ["IAU_IO", "IAU_EARTH", "IAU_MOON", "IAU_SUN"])
 
 
+@pytest.mark.parametrize("function", [cyice.ckcov, spice.ckcov], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["ckcov"], indirect=True)
+def test_ckcov(function, grouped_benchmark, load_cassini_kernels):
+    cover = grouped_benchmark(
+        function, CassiniKernels.cassCk, -82000, False, "INTERVAL", 0.0, "SCLK"
+    )
+    assert list(cover) == [
+        267832537952.0,
+        267839247264.0,
+        267839256480.0,
+        267867970464.0,
+        267868006304.0,
+        267876773792.0,
+    ]
+
+
 @pytest.mark.parametrize(
     "function", [cyice.ckgp_s, cyice.ckgp, spice.ckgp], ids=get_module_name
 )
@@ -400,6 +416,13 @@ def test_ckgpav_v(function, grouped_benchmark, load_cassini_kernels):
     res = function(ckid, covers, tol, ref)
     cmat, avout, clkout = res[0], res[1], res[2]
     assert clkout[0] == 267832537952.0
+
+
+@pytest.mark.parametrize("function", [cyice.ckobj, spice.ckobj], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["ckobj"], indirect=True)
+def test_ckobj(function, grouped_benchmark):
+    ids = grouped_benchmark(function, CassiniKernels.cassCk)
+    assert list(ids) == [-82000]
 
 
 @pytest.mark.parametrize("function", [cyice.clight, spice.clight], ids=get_module_name)
@@ -616,6 +639,13 @@ def test_dpr(function, grouped_benchmark):
     assert function() == 180.0 / np.arccos(-1.0)
 
 
+@pytest.mark.parametrize("function", [cyice.dskobj, spice.dskobj], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dskobj"], indirect=True)
+def test_dskobj(function, grouped_benchmark):
+    bodids = grouped_benchmark(function, ExtraKernels.phobosDsk)
+    assert list(bodids) == [401]
+
+
 @pytest.mark.parametrize("function", [cyice.dskp02, spice.dskp02], ids=get_module_name)
 @pytest.mark.parametrize("grouped_benchmark", ["dskp02"], indirect=True)
 def test_dskp02(function, grouped_benchmark, phobos_dla):
@@ -624,6 +654,13 @@ def test_dskp02(function, grouped_benchmark, phobos_dla):
     assert plates.shape == (100, 3)
     npt.assert_array_equal(plates[:2], [[1, 9, 2], [1, 2, 3]])
     npt.assert_array_equal(plates, spice.dskp02(handle, dladsc, 1, 100))
+
+
+@pytest.mark.parametrize("function", [cyice.dsksrf, spice.dsksrf], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["dsksrf"], indirect=True)
+def test_dsksrf(function, grouped_benchmark):
+    srfids = grouped_benchmark(function, ExtraKernels.phobosDsk, 401)
+    assert list(srfids) == [401]
 
 
 @pytest.mark.parametrize("function", [cyice.dskv02, spice.dskv02], ids=get_module_name)
@@ -1600,6 +1637,20 @@ def test_oscelt_v(function, grouped_benchmark, load_core_kernels):
 # P
 
 
+@pytest.mark.parametrize("function", [cyice.pckcov, spice.pckcov], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["pckcov"], indirect=True)
+def test_pckcov(function, grouped_benchmark):
+    cover = grouped_benchmark(function, ExtraKernels.earthHighPerPck, 3000)
+    npt.assert_array_almost_equal(list(cover), [94305664.18380372, 757080064.1838132])
+
+
+@pytest.mark.parametrize("function", [cyice.pckfrm, spice.pckfrm], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["pckfrm"], indirect=True)
+def test_pckfrm(function, grouped_benchmark):
+    ids = grouped_benchmark(function, ExtraKernels.earthHighPerPck)
+    assert list(ids) == [3000]
+
+
 @pytest.mark.parametrize(
     "function", [cyice.pgrrec_s, cyice.pgrrec, spice.pgrrec], ids=get_module_name
 )
@@ -2207,6 +2258,13 @@ def test_spkapo_v(function, grouped_benchmark, load_core_kernels):
     assert isinstance(ltime, np.ndarray)
 
 
+@pytest.mark.parametrize("function", [cyice.spkcov, spice.spkcov], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["spkcov"], indirect=True)
+def test_spkcov(function, grouped_benchmark):
+    cover = grouped_benchmark(function, CoreKernels.spk, 1)
+    npt.assert_array_almost_equal(list(cover), [-94651137.81606464, 315662463.18395346])
+
+
 @pytest.mark.parametrize(
     "function", [cyice.spkcpo_s, cyice.spkcpo, spice.spkcpo], ids=get_module_name
 )
@@ -2676,6 +2734,13 @@ def test_spkgps_v(function, grouped_benchmark, load_core_kernels):
     pos, lt = function(499, et, "J2000", 399)
     assert isinstance(pos, np.ndarray)
     assert isinstance(lt, np.ndarray)
+
+
+@pytest.mark.parametrize("function", [cyice.spkobj, spice.spkobj], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["spkobj"], indirect=True)
+def test_spkobj(function, grouped_benchmark):
+    ids = grouped_benchmark(function, CoreKernels.spk)
+    assert list(ids) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 199, 299, 301, 399, 499]
 
 
 @pytest.mark.parametrize(

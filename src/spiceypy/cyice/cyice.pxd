@@ -49,33 +49,17 @@ cdef extern from "SpiceUsr.h" nogil:
     cdef const int SPICEFALSE = 0
     cdef const int SPICETRUE = 1
 
-    # Cells
-    # TODO I was overriding stuff in here with this enum! rename each kind to a unique name
-    # cdef enum SpiceCellDataType:
-    #     char = 0,
-    #     double = 1,
-    #     int = 2,
-    #     time = 3,
-    #     bool = 4
-
-    # cdef struct _SpiceCell:
-    #     SpiceCellDataType dtype
-    #     SpiceInt           length
-    #     SpiceInt           size
-    #     SpiceInt           card
-    #     SpiceBoolean       isSet
-    #     SpiceBoolean       adjust
-    #     SpiceBoolean       init
-    #     void * base
-    #     void * data
-
-    # ctypedef _SpiceCell SpiceCell
-    # ctypedef const SpiceCell ConstSpiceCell
+    # Cells. The layout comes from SpiceCel.h; cyice only passes whole cells to
+    # CSPICE, which reads and updates them, so no fields are listed. They match
+    # the ctypes SpiceCell in spiceypy.utils.support_types, whose size cyice
+    # checks on import.
+    ctypedef struct SpiceCell:
+        pass
 
     # DLA and DSK descriptors. The layouts come from SpiceDLA.h and SpiceDSK.h;
-    # cyice only copies and passes whole descriptors, so no fields are listed.
-    # They match the ctypes SpiceDLADescr and SpiceDSKDescr in
-    # spiceypy.utils.support_types, which _read_descr/_new_descr check by size.
+    # cyice only passes whole descriptors, so no fields are listed. They match
+    # the ctypes SpiceDLADescr and SpiceDSKDescr in spiceypy.utils.support_types,
+    # whose sizes cyice checks on import.
     ctypedef struct SpiceDLADescr:
         pass
 
@@ -141,6 +125,14 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceChar     * frname,
                        SpiceBoolean  * found)
 
+    cdef void ckcov_c(ConstSpiceChar * ck,
+                      SpiceInt         idcode,
+                      SpiceBoolean     needav,
+                      ConstSpiceChar * level,
+                      SpiceDouble      tol,
+                      ConstSpiceChar * timsys,
+                      SpiceCell      * cover)
+
     cdef void ckgp_c(SpiceInt            inst,
                      SpiceDouble         sclkdp,
                      SpiceDouble         tol,
@@ -158,6 +150,9 @@ cdef extern from "SpiceUsr.h" nogil:
                        SpiceDouble[3]      av,
                        SpiceDouble       * clkout,
                        SpiceBoolean      * found)
+
+    cdef void ckobj_c(ConstSpiceChar * ck,
+                      SpiceCell      * ids)
 
     cdef SpiceDouble clight_c()
 
@@ -204,12 +199,19 @@ cdef extern from "SpiceUsr.h" nogil:
 
     cdef SpiceDouble dpr_c()
 
+    cdef void dskobj_c(ConstSpiceChar * dsk,
+                       SpiceCell      * bodids)
+
     cdef void dskp02_c(SpiceInt             handle,
                        ConstSpiceDLADescr * dladsc,
                        SpiceInt             start,
                        SpiceInt             room,
                        SpiceInt           * n,
                        void               * plates)
+
+    cdef void dsksrf_c(ConstSpiceChar * dsk,
+                       SpiceInt         bodyid,
+                       SpiceCell      * srfids)
 
     cdef void dskv02_c(SpiceInt             handle,
                        ConstSpiceDLADescr * dladsc,
@@ -505,6 +507,13 @@ cdef extern from "SpiceUsr.h" nogil:
 
     #P
 
+    cdef void pckcov_c(ConstSpiceChar * pck,
+                       SpiceInt         idcode,
+                       SpiceCell      * cover)
+
+    cdef void pckfrm_c(ConstSpiceChar * pck,
+                       SpiceCell      * ids)
+
     cdef void pgrrec_c(ConstSpiceChar * body,
                        SpiceDouble      lon,
                        SpiceDouble      lat,
@@ -748,6 +757,13 @@ cdef extern from "SpiceUsr.h" nogil:
                        ConstSpiceChar      * obsrvr,
                        SpiceDouble[6]        state,
                        SpiceDouble         * lt)
+
+    cdef void spkcov_c(ConstSpiceChar * spk,
+                       SpiceInt         idcode,
+                       SpiceCell      * cover)
+
+    cdef void spkobj_c(ConstSpiceChar * spk,
+                       SpiceCell      * ids)
 
     cdef void sincpt_c(ConstSpiceChar      * method,
                        ConstSpiceChar      * target,
