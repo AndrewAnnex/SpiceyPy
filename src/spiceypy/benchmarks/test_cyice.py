@@ -1081,6 +1081,346 @@ def test_getmsg(function, grouped_benchmark):
     cyice.reset()
 
 
+# expected values are those of the ctypes GF tests in tests/test_wrapper.py
+TDB_FORMAT = "YYYY-MON-DD HR:MN:SC.###### (TDB) ::TDB ::RND"
+
+
+@pytest.mark.parametrize("function", [cyice.gfdist, spice.gfdist], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfdist"], indirect=True)
+def test_gfdist(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(
+        spice.str2et("2007 JAN 01 00:00:00 TDB"),
+        spice.str2et("2007 APR 01 00:00:00 TDB"),
+        cnfine,
+    )
+    result = grouped_benchmark(
+        function, "moon", "none", "earth", ">", 400000.0, 0.0, spice.spd(), 1000, cnfine
+    )
+    assert spice.wncard(result) == 4
+    assert spice.timout(result[0], TDB_FORMAT) == "2007-JAN-08 00:11:07.661897 (TDB)"
+    assert spice.timout(result[-1], TDB_FORMAT) == "2007-APR-01 00:00:00.000000 (TDB)"
+
+
+@pytest.mark.parametrize("function", [cyice.gfilum, spice.gfilum], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfilum"], indirect=True)
+def test_gfilum(function, grouped_benchmark, load_core_kernels):
+    spice.furnsh(ExtraKernels.marsSpk)
+    # where the solar incidence angle at the MER-1 site is below 60 degrees
+    mer1 = [
+        3376.17890941875839416753,
+        -325.55203839445334779157,
+        -121.47422900638389364758,
+    ]
+    cnfine = spice.cell_double(2)
+    spice.wninsd(
+        spice.str2et("1971 OCT 02 00:00:00 UTC"),
+        spice.str2et("1971 NOV 30 12:00:00 UTC"),
+        cnfine,
+    )
+    result = grouped_benchmark(
+        function,
+        "Ellipsoid",
+        "INCIDENCE",
+        "Mars",
+        "Sun",
+        "iau_mars",
+        "CN+S",
+        "PHOBOS",
+        mer1,
+        "<",
+        60.0 * spice.rpd(),
+        0.0,
+        21600.0,
+        1000,
+        cnfine,
+    )
+    utc = "YYYY-MON-DD HR:MN:SC UTC ::RND"
+    assert spice.wncard(result) == 58
+    assert spice.timout(result[0], utc) == "1971-OCT-02 04:00:31 UTC"
+    assert spice.timout(result[-1], utc) == "1971-NOV-30 02:09:02 UTC"
+
+
+@pytest.mark.parametrize("function", [cyice.gfoclt, spice.gfoclt], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfoclt"], indirect=True)
+def test_gfoclt(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(
+        spice.str2et("2001 DEC 01 00:00:00 TDB"),
+        spice.str2et("2002 JAN 01 00:00:00 TDB"),
+        cnfine,
+    )
+    result = grouped_benchmark(
+        function,
+        "any",
+        "moon",
+        "ellipsoid",
+        "iau_moon",
+        "sun",
+        "ellipsoid",
+        "iau_sun",
+        "lt",
+        "earth",
+        180.0,
+        cnfine,
+    )
+    assert spice.wncard(result) == 1
+    assert spice.timout(result[0], TDB_FORMAT) == "2001-DEC-14 20:10:14.203347 (TDB)"
+    assert spice.timout(result[1], TDB_FORMAT) == "2001-DEC-14 21:35:50.328804 (TDB)"
+
+
+@pytest.mark.parametrize("function", [cyice.gfpa, spice.gfpa], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfpa"], indirect=True)
+def test_gfpa(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(spice.str2et("2006 DEC 01"), spice.str2et("2007 JAN 31"), cnfine)
+    result = grouped_benchmark(
+        function,
+        "Moon",
+        "Sun",
+        "LT+S",
+        "Earth",
+        "ABSMIN",
+        0.57598845,
+        0.0,
+        spice.spd(),
+        5000,
+        cnfine,
+    )
+    assert spice.wncard(result) == 1
+    for et in result:
+        assert (
+            spice.timout(et, "YYYY-MON-DD HR:MN:SC.###") == "2007-JAN-03 14:18:31.987"
+        )
+
+
+@pytest.mark.parametrize("function", [cyice.gfposc, spice.gfposc], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfposc"], indirect=True)
+def test_gfposc(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(spice.str2et("2007 JAN 01"), spice.str2et("2008 JAN 01"), cnfine)
+    result = grouped_benchmark(
+        function,
+        "sun",
+        "iau_earth",
+        "none",
+        "earth",
+        "latitudinal",
+        "latitude",
+        "absmax",
+        0.0,
+        0.0,
+        90.0 * spice.spd(),
+        1000,
+        cnfine,
+    )
+    assert spice.wncard(result) == 1
+    for et in result:
+        assert spice.timout(et, TDB_FORMAT) == "2007-JUN-21 17:54:13.201561 (TDB)"
+
+
+@pytest.mark.parametrize("function", [cyice.gfrfov, spice.gfrfov], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfrfov"], indirect=True)
+def test_gfrfov(function, grouped_benchmark, load_cassini_kernels):
+    # Cassini ISS observed Enceladus on 2013-FEB-25 from ~11:00 to ~12:00; the
+    # confinement window has a 10 minute gap, and the ray points from Cassini
+    # toward Enceladus during it
+    cnfine = spice.cell_double(4)
+    spice.wninsd(
+        spice.str2et("2013-FEB-25 07:20:00.000"),
+        spice.str2et("2013-FEB-25 11:45:00.000"),
+        cnfine,
+    )
+    spice.wninsd(
+        spice.str2et("2013-FEB-25 11:55:00.000"),
+        spice.str2et("2013-FEB-26 14:25:00.000"),
+        cnfine,
+    )
+    raydir, _ = spice.spkpos(
+        "Enceladus",
+        spice.str2et("2013-FEB-25 11:50:00.000"),
+        "J2000",
+        "NONE",
+        "Cassini",
+    )
+    result = grouped_benchmark(
+        function, "CASSINI_ISS_WAC", raydir, "J2000", "NONE", "Cassini", 10.0, cnfine
+    )
+    utc = "YYYY-MON-DD HR:MN:SC UTC ::RND"
+    assert [spice.timout(et, utc) for et in result] == [
+        "2013-FEB-25 11:26:46 UTC",
+        "2013-FEB-25 11:45:00 UTC",
+        "2013-FEB-25 11:55:00 UTC",
+        "2013-FEB-25 12:05:33 UTC",
+    ]
+
+
+@pytest.mark.parametrize("function", [cyice.gfrr, spice.gfrr], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfrr"], indirect=True)
+def test_gfrr(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(spice.str2et("2007 JAN 01"), spice.str2et("2007 APR 01"), cnfine)
+    result = grouped_benchmark(
+        function,
+        "moon",
+        "none",
+        "sun",
+        "ABSMIN",
+        0.3365,
+        0.0,
+        spice.spd(),
+        2000,
+        cnfine,
+    )
+    assert spice.wncard(result) == 1
+    for et in result:
+        assert (
+            spice.timout(et, "YYYY-MON-DD HR:MN:SC.###") == "2007-JAN-11 07:03:59.001"
+        )
+
+
+@pytest.mark.parametrize("function", [cyice.gfsep, spice.gfsep], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfsep"], indirect=True)
+def test_gfsep(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(spice.str2et("2007 JAN 01"), spice.str2et("2008 JAN 01"), cnfine)
+    result = grouped_benchmark(
+        function,
+        "MOON",
+        "SPHERE",
+        "NULL",
+        "SUN",
+        "SPHERE",
+        "NULL",
+        "NONE",
+        "EARTH",
+        "LOCMAX",
+        0.0,
+        0.0,
+        6.0 * spice.spd(),
+        1000,
+        cnfine,
+    )
+    assert spice.wncard(result) == 13
+    assert spice.timout(result[0], TDB_FORMAT) == "2007-JAN-03 14:20:24.628017 (TDB)"
+    assert spice.timout(result[-1], TDB_FORMAT) == "2007-DEC-24 01:40:12.245932 (TDB)"
+
+
+@pytest.mark.parametrize("function", [cyice.gfsntc, spice.gfsntc], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfsntc"], indirect=True)
+def test_gfsntc(function, grouped_benchmark, load_core_kernels, tmp_path):
+    # a frame whose X axis points from the Sun to the Earth, so the ray along
+    # it always hits the Earth
+    kernel = tmp_path / "gfsntc_sem.tf"
+    kernel.write_text(
+        "\\begindata\n"
+        "FRAME_SEM                     =  10100000\n"
+        "FRAME_10100000_NAME           = 'SEM'\n"
+        "FRAME_10100000_CLASS          =  5\n"
+        "FRAME_10100000_CLASS_ID       =  10100000\n"
+        "FRAME_10100000_CENTER         =  10\n"
+        "FRAME_10100000_RELATIVE       = 'J2000'\n"
+        "FRAME_10100000_DEF_STYLE      = 'PARAMETERIZED'\n"
+        "FRAME_10100000_FAMILY         = 'TWO-VECTOR'\n"
+        "FRAME_10100000_PRI_AXIS       = 'X'\n"
+        "FRAME_10100000_PRI_VECTOR_DEF = 'OBSERVER_TARGET_POSITION'\n"
+        "FRAME_10100000_PRI_OBSERVER   = 'SUN'\n"
+        "FRAME_10100000_PRI_TARGET     = 'EARTH'\n"
+        "FRAME_10100000_PRI_ABCORR     = 'NONE'\n"
+        "FRAME_10100000_SEC_AXIS       = 'Y'\n"
+        "FRAME_10100000_SEC_VECTOR_DEF = 'OBSERVER_TARGET_VELOCITY'\n"
+        "FRAME_10100000_SEC_OBSERVER   = 'SUN'\n"
+        "FRAME_10100000_SEC_TARGET     = 'EARTH'\n"
+        "FRAME_10100000_SEC_ABCORR     = 'NONE'\n"
+        "FRAME_10100000_SEC_FRAME      = 'J2000'\n"
+    )
+    spice.furnsh(str(kernel))
+    cnfine = spice.cell_double(2)
+    spice.wninsd(spice.str2et("2007 JAN 01"), spice.str2et("2008 JAN 01"), cnfine)
+    result = grouped_benchmark(
+        function,
+        "EARTH",
+        "IAU_EARTH",
+        "Ellipsoid",
+        "NONE",
+        "SUN",
+        "SEM",
+        np.array([1.0, 0.0, 0.0]),
+        "LATITUDINAL",
+        "LATITUDE",
+        "=",
+        0.0,
+        0.0,
+        90.0 * spice.spd(),
+        1000,
+        cnfine,
+    )
+    assert spice.wncard(result) == 2
+    for et in result[:2]:
+        assert spice.timout(et, TDB_FORMAT) == "2007-MAR-21 00:01:25.527303 (TDB)"
+
+
+@pytest.mark.parametrize("function", [cyice.gfsubc, spice.gfsubc], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gfsubc"], indirect=True)
+def test_gfsubc(function, grouped_benchmark, load_core_kernels):
+    cnfine = spice.cell_double(2)
+    spice.wninsd(spice.str2et("2007 JAN 01"), spice.str2et("2008 JAN 01"), cnfine)
+    result = grouped_benchmark(
+        function,
+        "earth",
+        "iau_earth",
+        "Near point: ellipsoid",
+        "none",
+        "sun",
+        "geodetic",
+        "latitude",
+        ">",
+        16.0 * spice.rpd(),
+        0.0,
+        90.0 * spice.spd(),
+        1000,
+        cnfine,
+    )
+    assert spice.wncard(result) == 1
+    assert spice.timout(result[0], TDB_FORMAT) == "2007-MAY-04 17:08:56.724320 (TDB)"
+    assert spice.timout(result[1], TDB_FORMAT) == "2007-AUG-09 01:51:29.307830 (TDB)"
+
+
+@pytest.mark.parametrize("function", [cyice.gftfov, spice.gftfov], ids=get_module_name)
+@pytest.mark.parametrize("grouped_benchmark", ["gftfov"], indirect=True)
+def test_gftfov(function, grouped_benchmark, load_cassini_kernels):
+    # as in test_gfrfov, with Enceladus itself as the target
+    cnfine = spice.cell_double(4)
+    spice.wninsd(
+        spice.str2et("2013-FEB-25 07:20:00.000"),
+        spice.str2et("2013-FEB-25 11:45:00.000"),
+        cnfine,
+    )
+    spice.wninsd(
+        spice.str2et("2013-FEB-25 11:55:00.000"),
+        spice.str2et("2013-FEB-26 14:25:00.000"),
+        cnfine,
+    )
+    result = grouped_benchmark(
+        function,
+        "CASSINI_ISS_NAC",
+        "ENCELADUS",
+        "ELLIPSOID",
+        "IAU_ENCELADUS",
+        "LT",
+        "CASSINI",
+        10.0,
+        cnfine,
+    )
+    utc = "YYYY-MON-DD HR:MN:SC UTC ::RND"
+    assert [spice.timout(et, utc) for et in result] == [
+        "2013-FEB-25 10:42:33 UTC",
+        "2013-FEB-25 11:45:00 UTC",
+        "2013-FEB-25 11:55:00 UTC",
+        "2013-FEB-25 12:04:30 UTC",
+    ]
+
+
 @pytest.mark.parametrize("function", [cyice.gipool, spice.gipool], ids=get_module_name)
 @pytest.mark.parametrize("grouped_benchmark", ["gipool"], indirect=True)
 def test_gipool(function, grouped_benchmark):

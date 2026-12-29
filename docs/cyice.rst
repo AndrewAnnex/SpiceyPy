@@ -224,7 +224,7 @@ The second phase will then add the following functions:
    * tyear
    * xfmsta
 
-The third phase will add functions from the NAIF "Most Used CSPICE APIs" list that are not yet wrapped:
+The third phase adds the functions from the NAIF "Most Used CSPICE APIs" list that were not yet wrapped:
 
    * bodc2n
    * bodn2c
@@ -257,6 +257,17 @@ The third phase will add functions from the NAIF "Most Used CSPICE APIs" list th
    * pckcov
    * dskobj
    * dsksrf
+   * gfdist
+   * gfilum
+   * gfoclt
+   * gfpa
+   * gfposc
+   * gfrfov
+   * gfrr
+   * gfsep
+   * gfsntc
+   * gfsubc
+   * gftfov
 
 
 Benchmarks
