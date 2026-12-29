@@ -615,7 +615,9 @@ def bodvar(body: int, item: str, dim: int) -> ndarray:
     :param item:
                 Item for which values are desired,
                 ("RADII", "NUT_PREC_ANGLES", etc.)
-    :param dim: Number of values returned.
+    :param dim: Number of values returned. bodvar_c cannot be given the
+                buffer size and writes every value of the item, so this
+                must be at least that many; prefer :func:`bodvcd`.
     :return: values
     """
     body = ctypes.c_int(body)
@@ -648,7 +650,7 @@ def bodvcd(bodyid: int, item: str, maxn: int) -> Tuple[int, ndarray]:
     values = stypes.empty_double_vector(maxn)
     maxn = ctypes.c_int(maxn)
     libspice.bodvcd_c(bodyid, item, maxn, ctypes.byref(dim), values)
-    return dim.value, stypes.c_vector_to_python(values)
+    return dim.value, stypes.c_vector_to_python(values)[0 : dim.value]
 
 
 @spice_error_check
@@ -672,7 +674,7 @@ def bodvrd(bodynm: str, item: str, maxn: int) -> Tuple[int, ndarray]:
     values = stypes.empty_double_vector(maxn)
     maxn = ctypes.c_int(maxn)
     libspice.bodvrd_c(bodynm, item, maxn, ctypes.byref(dim), values)
-    return dim.value, stypes.c_vector_to_python(values)
+    return dim.value, stypes.c_vector_to_python(values)[0 : dim.value]
 
 
 @spice_error_check

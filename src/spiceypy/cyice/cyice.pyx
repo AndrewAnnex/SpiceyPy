@@ -834,7 +834,6 @@ def bodc2n_v(
     # initialize output arrays
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_names = np.zeros((n, width), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_names = p_names
-    cdef char* base = <char*> &c_names[0, 0]
     # CSPICE writes a full SpiceBoolean per found flag, so the buffer must be int32
     cdef np.ndarray[np.int32_t, ndim=1, mode='c'] p_found = np.empty(n, dtype=np.int32, order='C')
     cdef np.int32_t[::1] c_found = p_found
@@ -843,7 +842,7 @@ def bodc2n_v(
             bodc2n_c(
                 c_codes[i],
                 c_lenout,
-                base + i*width,
+                <char*> &c_names[i, 0],
                 <SpiceBoolean *> &c_found[i]
             )
     check_for_spice_error()
@@ -2713,7 +2712,6 @@ def et2utc_v(
     # initialize output arrays
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_utcstr = np.zeros((n, TIMELEN), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_utcstr = p_utcstr
-    cdef char* base = <char*> &c_utcstr[0, 0]
     # main loop
     with nogil:
         for i in range(n):
@@ -2722,7 +2720,7 @@ def et2utc_v(
                 c_format_str,
                 c_prec,
                 TIMELEN,
-                base + i*TIMELEN,
+                <char*> &c_utcstr[i, 0],
             )
     check_for_spice_error()
     # return values
@@ -2804,13 +2802,12 @@ def etcal_v(
     # silently truncates output that does not fit (e.g. B.C. or 5 digit years)
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_results = np.zeros((n, TIMELEN), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_results = p_results
-    cdef char* base = <char*> &c_results[0, 0]
     with nogil:
         for i in range(n):
             etcal_c(
                 c_ets[i],
                 TIMELEN,
-                base + i*TIMELEN
+                <char*> &c_results[i, 0]
             )
     check_for_spice_error()
     # return values
@@ -3289,14 +3286,13 @@ def gcpool(
     # zero-filled, so every row is a terminated string
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_cvals = np.zeros((rows, width), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_cvals = p_cvals
-    cdef char* base = <char*> &c_cvals[0, 0]
     gcpool_c(
         name,
         c_start,
         c_room,
         c_lenout,
         &c_n,
-        <void *> base,
+        <void *> &c_cvals[0, 0],
         &c_found
     )
     check_for_spice_error()
@@ -5666,15 +5662,13 @@ def pxform_v(
     # initialize output
     cdef np.ndarray[np.double_t, ndim=3, mode="c"] p_xrot = np.empty((n, 3, 3), dtype=np.double, order='C')
     cdef np.double_t[:, :, ::1] c_xrot = p_xrot
-    # pointer to element
-    cdef SpiceDouble* base = &c_xrot[0, 0, 0]
     with nogil:
         for i in range(n):
             pxform_c(
                 c_fromstr,
                 c_tostr,
                 c_ets[i],
-                <SpiceDouble (*)[3]> (base + i*9)
+                <SpiceDouble (*)[3]> &c_xrot[i, 0, 0]
             )
     check_for_spice_error()
     return p_xrot
@@ -6708,14 +6702,13 @@ def scdecd_v(
     # initialize output arrays
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_sclkchs = np.zeros((n, _default_len_out), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_sclkchs = p_sclkchs
-    cdef char* base = <char*> &c_sclkchs[0, 0]
     with nogil:
         for i in range(n):
             scdecd_c(
                 c_sc,
                 c_sclkdps[i],
                 _default_len_out,
-                base + i*_default_len_out
+                <char*> &c_sclkchs[i, 0]
             )
     check_for_spice_error()
     # return values
@@ -6974,14 +6967,13 @@ def sce2s_v(
     # initialize output arrays
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_sclkchs = np.zeros((n, _default_len_out), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_sclkchs = p_sclkchs
-    cdef char* base = <char*> &c_sclkchs[0, 0]
     with nogil:
         for i in range(n):
             sce2s_c(
                 c_sc,
                 c_ets[i],
                 _default_len_out,
-                base + i*_default_len_out
+                <char*> &c_sclkchs[i, 0]
             )
     check_for_spice_error()
     # return values
@@ -10361,15 +10353,13 @@ def sxform_v(
     # initialize output
     cdef np.ndarray[np.double_t, ndim=3, mode="c"] p_xform = np.empty((n, 6, 6), dtype=np.double, order='C')
     cdef np.double_t[:, :, ::1] c_xform = p_xform
-    # pointer to element
-    cdef SpiceDouble* base = &c_xform[0, 0, 0]
     with nogil:
         for i in range(n):
             sxform_c(
                 c_instring,
                 c_tostring,
                 c_ets[i],
-                <SpiceDouble (*)[6]> (base + i*36)
+                <SpiceDouble (*)[6]> &c_xform[i, 0, 0]
             )
     check_for_spice_error()
     return p_xform
@@ -10940,14 +10930,13 @@ def timout_v(
     # initialize output arrays
     cdef np.ndarray[np.uint8_t, ndim=2, mode='c'] p_outputs = np.zeros((n, TIMELEN), dtype=np.uint8, order='C')
     cdef np.uint8_t[:, ::1] c_outputs = p_outputs
-    cdef char* base = <char*> &c_outputs[0, 0]
     with nogil:
         for i in range(n):
             timout_c(
                 c_ets[i],
                 c_pictur,
                 TIMELEN,
-                base + i*TIMELEN
+                <char*> &c_outputs[i, 0]
             )
     check_for_spice_error()
     # return values
