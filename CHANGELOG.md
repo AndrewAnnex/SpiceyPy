@@ -4,6 +4,11 @@ All notable changes to SpiceyPy will be documented here
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project tries to adhere to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Added
+ - Benchmark table on the cyice docs page comparing the ctypes and cyice functions, using results from the new spiceypy-benchmarks repo
+
 ## [8.5.0] - 2026-12-29
 
 ### Added
