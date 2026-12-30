@@ -110,6 +110,8 @@ Notes
 * The ``mini-coi.js`` shim, PyScript stylesheet, and ``core.js`` module are
   injected once per page regardless of how many ``.. py-editor::`` directives
   appear.
+* Pages with editors get a note under their title on clearing PyScript's
+  package cache, which otherwise keeps the versions from a reader's first run.
 * Each editor receives a unique ``pyscript-codecellN`` id (build-global counter,
   consistent with Sphinx/Pygments ``codecell0``, ``codecell1``, … naming).
 """
@@ -604,6 +606,30 @@ def _convert_gallery_code(app: Sphinx, doctree: nodes.document) -> None:
         parent.replace(block, replacement)
 
 
+def _add_cache_note(app: Sphinx, doctree: nodes.document) -> None:
+    """Put a note on PyScript's package cache under the title of editor pages."""
+    if app.env.docname not in getattr(app.env, _HEAD_KEY, set()):
+        return
+    title = next(iter(doctree.findall(nodes.title)), None)
+    if title is None:
+        return
+    # Point at PyScript's own database: clearing all site data would also delete
+    # notebooks saved in the JupyterLite scratchpad.
+    note = nodes.note(
+        "",
+        nodes.paragraph(
+            "",
+            "",
+            nodes.Text("If these examples fail or load an old SpiceyPy, delete the "),
+            nodes.literal("", "cdn.jsdelivr.net/pyodide"),
+            nodes.Text(
+                " IndexedDB database in your browser's developer tools and reload."
+            ),
+        ),
+    )
+    title.parent.insert(title.parent.index(title) + 1, note)
+
+
 def _copy_gallery_files(app: Sphinx, exception: Exception | None) -> None:
     """Serve each example's config, and its same-origin files, beside its page."""
     if exception or app.builder.format != "html":
@@ -671,6 +697,8 @@ def setup(app: Sphinx) -> dict:
     # priority (500); the examples' files must be in place before that.
     app.connect("builder-inited", _prefetch_gallery_files, priority=400)
     app.connect("doctree-read", _convert_gallery_code)
+    # after _convert_gallery_code, which marks the gallery pages as having editors
+    app.connect("doctree-read", _add_cache_note, priority=600)
     app.connect("build-finished", _copy_gallery_files)
 
     return {
