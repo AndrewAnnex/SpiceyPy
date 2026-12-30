@@ -1,0 +1,31 @@
+/* light only, like the docs theme */
+.spiceypy-benchmarks {
+  --bm-muted: #5c6570;
+  --bm-line: #d9dde2;
+  --bm-head: #f3f5f7;
+  --bm-faster: #17703a;
+  --bm-slower: #a8321f;
+  --bm-active: #1f5fbf;
+}
+.spiceypy-benchmarks .bm-controls { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; margin: 1rem 0; }
+.spiceypy-benchmarks select,
+.spiceypy-benchmarks input { font: inherit; padding: 0.2rem 0.4rem; margin-left: 0.4rem; }
+.spiceypy-benchmarks .bm-about,
+.spiceypy-benchmarks .bm-note { color: var(--bm-muted); font-size: 0.875rem; }
+.spiceypy-benchmarks .bm-scroll { overflow-x: auto; }
+.spiceypy-benchmarks table { border-collapse: collapse; width: 100%; font-size: 0.9375rem; }
+.spiceypy-benchmarks th,
+.spiceypy-benchmarks td { padding: 0.3rem 0.75rem; border-bottom: 1px solid var(--bm-line); text-align: right; white-space: nowrap; }
+.spiceypy-benchmarks th:first-child,
+.spiceypy-benchmarks td:first-child { text-align: left; }
+.spiceypy-benchmarks thead th { background: var(--bm-head); }
+.spiceypy-benchmarks thead button { all: unset; cursor: pointer; font-weight: 600; }
+.spiceypy-benchmarks .bm-carets { display: inline-flex; flex-direction: column; margin-left: 0.4rem; vertical-align: middle; font-size: 0.55rem; line-height: 1; color: var(--bm-muted); }
+.spiceypy-benchmarks .bm-carets span { opacity: 0.4; }
+.spiceypy-benchmarks .bm-carets .bm-active { color: var(--bm-active); opacity: 1; }
+.spiceypy-benchmarks thead button:hover .bm-carets span { opacity: 1; }
+.spiceypy-benchmarks thead button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.spiceypy-benchmarks td { font-variant-numeric: tabular-nums; }
+.spiceypy-benchmarks td:first-child { font-family: ui-monospace, monospace; }
+.spiceypy-benchmarks .bm-faster { color: var(--bm-faster); font-weight: 600; }
+.spiceypy-benchmarks .bm-slower { color: var(--bm-slower); font-weight: 600; }

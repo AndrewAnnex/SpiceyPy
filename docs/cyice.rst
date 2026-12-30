@@ -273,4 +273,15 @@ The third phase adds the functions from the NAIF "Most Used CSPICE APIs" list th
 Benchmarks
 -----------
 
-TODO 
+These compare the ctypes functions with their cyice counterparts, using results
+from `spiceypy-benchmarks <https://github.com/AndrewAnnex/spiceypy-benchmarks>`_.
+Times vary between machines, so the speedup is the number to look at.
+
+.. raw:: html
+
+   <link rel="stylesheet" href="_static/css/benchmarks.css">
+   <div class="spiceypy-benchmarks">
+     <p>The table needs JavaScript. The results are also on
+     <a href="https://github.com/AndrewAnnex/spiceypy-benchmarks/tree/main/results">GitHub</a>.</p>
+   </div>
+   <script src="_static/benchmarks.js"></script>
