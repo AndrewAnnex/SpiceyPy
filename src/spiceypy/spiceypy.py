@@ -2452,7 +2452,7 @@ def dasadc(
     _datlen = ctypes.c_int(datlen)
     sublen = epos - bpos + 1
     r = int((n + sublen - 1) // sublen)
-    _data = stypes.list_to_char_array_ptr(data, x_len=epos + 1, y_len=r)
+    _data = stypes.list_to_char_array_ptr(data, x_len=datlen, y_len=r)
     libspice.dasadc_c(_handle, _n, _bpos, _epos, _datlen, _data)
 
 
@@ -9195,7 +9195,7 @@ def lparse(inlist: str, delim: str, nmax: int) -> Iterable[str]:
     :return: Items in the list, left justified.
     """
     delim = stypes.string_to_char_p(delim)
-    lenout = ctypes.c_int(len(inlist))
+    lenout = ctypes.c_int(len(inlist) + 1)
     inlist = stypes.string_to_char_p(inlist)
     nmax = ctypes.c_int(nmax)
     items = stypes.empty_char_array(lenout, nmax)

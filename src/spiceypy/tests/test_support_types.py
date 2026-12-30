@@ -316,3 +316,11 @@ def test_cell_equality():
     spice.appndd(3.3, celld)
     assert celld == [1.1, 2.2, 3.3]
     assert not celld == cell
+
+
+def test_char_getter_full_width_element():
+    # an element with no NUL must not run on into the next one
+    buf = ctypes.create_string_buffer(b"AAAABBBB")
+    address = ctypes.addressof(buf)
+    assert stypes._char_getter(address, 0, 4) == "AAAA"
+    assert stypes._char_getter(address, 1, 4) == "BBBB"

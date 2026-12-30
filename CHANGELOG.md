@@ -24,6 +24,9 @@ and this project tries to adhere to [Semantic Versioning](http://semver.org/).
  - cyice getelm_s and getelm_v passed CSPICE a buffer sized from the input, but getelm_c always reads two lines; fewer than two lines were read out of bounds. Exactly one pair of lines is now required, and getelm_v checks that frstyr and lines have matching lengths, fixes #596
  - cyice str2et_v, utc2et_v and scs2e_v took a char pointer from a temporary np.bytes_ element that was freed before the CSPICE call read it (use-after-free with byte-string arrays)
  - cyice getmsg and qcktrc read an uninitialized, possibly unterminated buffer when CSPICE left it unwritten (a length of 1, or an empty or invalid getmsg option); lengths below 2 now raise ValueError and the buffer is zero-filled
+ - dasadc built its rows epos + 1 wide rather than datlen wide, so with multiple rows and any other datlen the wrong characters were written, and a larger datlen could read past the end of the buffer
+ - lparse left no room for the null terminator, so an item as long as the input lost its last character and a one-character input raised SpiceSTRINGTOOSHORT
+ - reading an element of a character SpiceCell is now limited to the cell's string length, rather than relying on the element being null terminated
 
 ## [8.4.0] - 2026-11-11
 

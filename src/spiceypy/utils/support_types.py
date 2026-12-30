@@ -781,8 +781,9 @@ BITSIZE = {
 
 
 def _char_getter(data_p: int, index: int, length: int) -> str:
+    # .value stops at the first NUL or at length, so it never reads the next element
     return to_python_string(
-        (c_char * length).from_address(data_p + index * length * BITSIZE["char"])
+        (c_char * length).from_address(data_p + index * length * BITSIZE["char"]).value
     )
 
 
