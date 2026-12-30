@@ -9,7 +9,7 @@ on:
     - cron: "0 4 * * 0"
 env:
   # Base URL for the CSPICE release mirror (archived + hashed NAIF toolkits)
-  MIRROR_BASE: https://raw.githubusercontent.com/AndrewAnnex/cspice-release-mirror/refs/heads/main/artifacts
+  MIRROR_BASE: https://raw.githubusercontent.com/AndrewAnnex/cspice-release-mirror/480ca4c85a1f4ff9314a547ad51352911e1a3097/artifacts
   # bump to invalidate the cached CSPICE mirror archive
   CSPICE_CACHE: 0
   # bump to invalidate the cached test kernels (the cache key also changes

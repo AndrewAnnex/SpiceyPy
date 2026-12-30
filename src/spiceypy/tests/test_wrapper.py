@@ -22,6 +22,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
+import ctypes
 import sys
 import pytest
 import spiceypy as spice
@@ -43,6 +44,7 @@ from spiceypy.tests.gettestkernels import (
     cleanup_core_kernels,
     cwd,
 )
+from spiceypy.utils.libspicehelper import libspice
 from spiceypy.utils.support_types import SPICEDOUBLE_CELL
 
 IS_PYODIDE = sys.platform == "emscripten" or "pyodide" in sys.modules
@@ -1755,6 +1757,18 @@ def test_dasadc():
     nc, _, _ = spice.daslla(h)
     assert nc == 4
     spice.dascls(h)
+
+
+@pytest.mark.parametrize("datlen", [4, 5, 9])
+def test_dasadc_multiple_rows(datlen):
+    # rows must be datlen wide, whatever epos is
+    h = spice.dasops()
+    spice.dasadc(h, 8, 0, 3, datlen, ["SPUD", "TATO"])
+    # dasrdc is not wrapped, so read the characters back directly
+    out = ctypes.create_string_buffer(9)
+    libspice.dasrdc_c(h, 1, 8, 0, 7, 9, out)
+    spice.dascls(h)
+    assert out.value == b"SPUDTATO"
 
 
 def test_dasadd():
@@ -5856,6 +5870,9 @@ def test_lparse():
     stringtest = "one two three four"
     items = spice.lparse(stringtest, " ", 25)
     assert items == ["one", "two", "three", "four"]
+    # an item as long as the input must not be truncated
+    assert spice.lparse("abcdef", ",", 5) == ["abcdef"]
+    assert spice.lparse("a", ",", 5) == ["a"]
 
 
 def test_lparsm():
